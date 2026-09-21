@@ -8,67 +8,65 @@ from scrapy.http import JsonRequest
 
 from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
+from locations.items import Feature
 
 SOCKET_TYPES = {
-    1: "nema_5_20",  # unsure if nema_5_15 or nema_5_20
-    3: "type1",
-    39: "type1_combo",
-    41: "chademo",
-    51: "type1_combo",
-    61: "chademo",
-    77: "type1_combo",
-    82: "type2",
-    111: "nacs",
-    121: "nacs",
-    131: "nacs",
-    215: "type1",
-    227: "type2",
-    231: "type2",
-    241: "type1_combo",
-    243: "type1_combo",
-    247: "type1_combo",
-    1249: "type1_combo",
-    1257: "type1",
-    1258: "type2",
-    1259: "nacs",
-    100053: "type1_combo",
-    100054: "type1_combo",
-    100067: "type2",
-    100068: "nacs",
-    100074: "type1_combo",
-    100078: "type1_combo",
-    100079: "type1_combo",
-    100080: "type1_combo",
-    100095: "type1_combo",
-    100100: "type1",
-    100102: "nacs",
-    100105: "type1_combo",
-    100107: "type1_combo",
-    100131: "type1_combo",
-    100151: "type1_combo",
-    100190: "nacs",
-    100200: "type1",
-    100201: "type1",
-    100203: "type1",
-    100271: "type1",
-    1000000025: "type2_cable",
-    1000000035: "schuko",
-    1000000045: "schuko",
-    1000000065: "type2_cable",
-    1000000095: "type1_combo",
-    1000000105: "chademo",
-    1000000225: "type1_combo",
-    1000000235: "chademo",
-    1000000285: "schuko",
-    1000000325: "type2_cable",
-    1000000435: "type2_cable",
-    1000000495: "type2_cable",
-    1000000595: "chademo",
-    1000000615: "type2_combo",
-    1000000665: "type1",
-    1000000675: "type2_cable",
-    1000000685: "type3",
+    "CCS1": "type1_combo",
+    "CCS2": "type2_combo",
+    "CHAdeMO": "chademo",
+    "CHAdeMO / Combo": "chademo_combo",  # ???
+    "Combo": "type1_combo",
+    "DOMESTIC-E": "typee",
+    "J1772": "type1",
+    "Mennekes": "type2",
+    "MennekesCOMBO": "type2_combo",
+    "NACS - Adapter": "nacs",
+    "NACS (Tesla)": "nacs",
+    "Schuko": "schuko",
+    "Type 1": "type1",
+    "Type 2 Cable": "type2_cable",
+    "Type 2 Socket": "type2",
+    "Type 2": "type2_cable",
+    "Type 3 Socket": "type3",
+    "Type 3": "type3",
+    "Type E": "typee",
+    "Wall Outlet": "domestic",
 }
+UNITS = {
+    "HOUR": "hour",
+    "KWH": "kWh",
+    "MINUTE": "minute",
+}
+
+
+def convertFixedFee(price: dict, fee: dict) -> str:
+    if fee["unit"] == "SESSION":
+        return f"{fee['amount']} {price['currencyCode']}"
+    else:
+        return f"{fee['amount']} {price['currencyCode']}/{UNITS[fee['unit']]}"
+
+
+def convertTime(t: int) -> str:
+    return f"{t//3600:02}:{(t//60)%60:02}"
+
+
+def convertTouFeeList(price: dict, dayFees: list) -> str:
+    charges = []
+    for dayFee in dayFees:
+        day = {
+            "mon": "Mo ",
+            "tue": "Tu ",
+            "wed": "We ",
+            "thu": "Th ",
+            "fri": "Fr ",
+            "sat": "Sa ",
+            "sun": "Su ",
+            "alldays": "",
+        }[dayFee["day"]]
+        charges.append(
+            f"{convertFixedFee(price, dayFee['fee'])} @ {day}{convertTime(dayFee['startTime'])}-{convertTime(dayFee['endTime'])}"
+        )
+    return "; ".join(charges)
 
 
 class ChargepointSpider(Spider):
@@ -134,8 +132,15 @@ class ChargepointSpider(Spider):
                 # Otherwise, zoom in further
                 yield self.make_map_data_request(blob["bounds"])
 
-        for station in map_data.get("stations", []):
+        for station in []:  # map_data.get("stations", []):
+            # Start with the station information we have in this request
             yield self.parse_station_in_list(station)
+            # Also queue a low-priority request to get more detailed information
+            yield JsonRequest(
+                f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
+                callback=self.parse_standalone_station,
+                priority=-1,
+            )
 
     def parse_station_list(self, response, bounds: dict):
         if "error" in response.json():
@@ -162,7 +167,12 @@ class ChargepointSpider(Spider):
             yield self.make_station_list_request(bounds, station_list["page_offset"])
 
         for station in station_list.get("stations", []):
-            yield self.parse_station_in_list(station)
+            # yield self.parse_station_in_list(station)
+            yield JsonRequest(
+                f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
+                callback=self.parse_standalone_station,
+                priority=-1,
+            )
 
     def parse_station_in_list(self, station: dict):
         item = DictParser.parse(station)
@@ -198,3 +208,87 @@ class ChargepointSpider(Spider):
         apply_category(Categories.CHARGE_POINT, item)
 
         return item
+
+    def convertFee(self, price: dict, fee: dict, item: Feature) -> None:
+        if "durationBasedFee" in fee:
+            durationBasedFee = fee["durationBasedFee"]
+            item["extras"][
+                "charge:conditional"
+            ] = f"{durationBasedFee['initialFee']['amount']} {price['currencyCode']} @ stay < {durationBasedFee['initialFee']['duration'] / 3600} hours"
+            item["extras"]["charge"] = f"{durationBasedFee['nextFee']['amount']} {price['currencyCode']}"
+        elif "fixedFee" in fee:
+            item["extras"]["charge"] = convertFixedFee(price, fee["fixedFee"])
+        elif "touFeeList" in fee:
+            item["extras"]["charge:conditional"] = convertTouFeeList(price, fee["touFeeList"])
+        elif "chargingBasedFee" in fee:
+            if "whileNotCharging" in fee:
+                item["extras"]["charge"] = convertFixedFee(price, fee["whileNotCharging"])
+            if "whileCharging" in fee:
+                item["extras"]["charge:conditional"] = f'{convertFixedFee(price, fee["whileCharging"])} @ "charging"'
+        else:
+            self.logger.error(f"No supported fee scheme found on station {item['ref']}, available: {fee.keys()}")
+
+    def getSocketType(self, connector: dict) -> str:
+        if connector["displayPlugType"] in SOCKET_TYPES:
+            return SOCKET_TYPES[connector["displayPlugType"]]
+        else:
+            self.crawler.stats.inc_value(f"atp/{self.name}/unhandled_socket_type/{connector['displayPlugType']}")
+            return "unknown"
+
+    def parse_standalone_station(self, response):
+        station = response.json()
+        item = DictParser.parse(station)
+
+        item["name"] = " / ".join(filter(None, station.get("name", [])))
+        item["ref"] = station["deviceId"]
+        item["website"] = f"https://driver.chargepoint.com/stations/{station['deviceId']}"
+        item["extras"]["model"] = station.get("modelNumber")
+        item["extras"]["network"] = station["network"]["displayName"]
+        item["operator"] = station["hostName"]
+        item["extras"]["capacity"] = station["portsInfo"]["portCount"]
+
+        if station.get("accessRestriction", "NONE") != "NONE":
+            item["extras"]["access"] = "private"
+
+        apply_yes_no(
+            Extras.WHEELCHAIR, item, station.get("parkingAccessibility") in ("DISABLED_PARKING", "VAN_ACCESSIBLE")
+        )
+
+        maxPowerPerSocket = defaultdict(float)
+        for port in station["portsInfo"].get("ports", []):
+            if "powerRange" in port and port["powerRange"]["unit"] != "kW":
+                self.logger.error(
+                    f"Unexpected power unit {port['powerRange']['unit']} on station {station['deviceId']}"
+                )
+                continue
+            for connector in port["connectorList"]:
+                socket_type = self.getSocketType(connector)
+                apply_yes_no(f"socket:{socket_type}", item, True)
+                if "powerRange" in port:
+                    maxPowerPerSocket[socket_type] = max(
+                        maxPowerPerSocket[socket_type], float(port["powerRange"]["max"])
+                    )
+        for socket_type, max_power in maxPowerPerSocket.items():
+            item["extras"][f"socket:{socket_type}:output"] = f"{max_power} kW"
+        for connector in station["portsInfo"].get("sitePortInfoList", []):
+            socket_type = self.getSocketType(connector)
+            apply_yes_no(f"socket:{socket_type}", item, True)
+
+        if "stationPrice" in station:
+            price = station["stationPrice"]
+            apply_yes_no(Extras.FEE, item, not price.get("free", False), False)
+            if not price.get("free", False) and "currencyCode" in price:
+                if "energyFee" in price:
+                    convertFee(price, price["energyFee"], item)
+                elif "parkingFee" in price:
+                    convertFee(price, price["parkingFee"], item)
+                elif "flatFee" in price:
+                    item["extras"]["charge"] = convertFixedFee(price, price["flatFee"])
+                else:
+                    self.logger.error(
+                        f"No supported pricing scheme found on station {station['deviceId']}; available: {price.keys()}"
+                    )
+
+        apply_category(Categories.CHARGE_POINT, item)
+
+        yield item
