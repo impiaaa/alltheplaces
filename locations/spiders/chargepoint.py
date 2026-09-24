@@ -261,6 +261,16 @@ class ChargepointSpider(Spider):
                         f"No supported pricing scheme found on station {station['deviceId']}; available: {price}"
                     )
 
+        for charge_config in station.get("startChargeConfig", []):
+            apply_yes_no("authentication:autocharge", item, charge_config["type"] == "AUTOCHARGE")
+            apply_yes_no("authentication:membership_card", item, charge_config["type"] == "TAPTOCHARGE")
+
+            # TODO: Verify. I don't know what CPV1 or ANONYMOUSCHARGE mean. The website lists the
+            # ChargePoint app and credit cards as methods to start charging, so I'm assuming that's
+            # what these are.
+            apply_yes_no("authentication:app", item, charge_config["type"] == "CPV1")
+            apply_yes_no("authentication:contactless", item, charge_config["type"] == "ANONYMOUSCHARGE")
+
         apply_category(Categories.CHARGE_POINT, item)
 
         yield item
