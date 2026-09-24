@@ -142,16 +142,6 @@ class ChargepointSpider(Spider):
                 # Otherwise, zoom in further
                 yield self.make_map_data_request(blob["bounds"])
 
-        for station in []:  # map_data.get("stations", []):
-            # Start with the station information we have in this request
-            yield self.parse_station_in_list(station)
-            # Also queue a low-priority request to get more detailed information
-            yield JsonRequest(
-                f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
-                callback=self.parse_standalone_station,
-                priority=1,
-            )
-
     def parse_station_list(self, response, bounds: dict):
         if "error" in response.json():
             self.logger.error(f"Server error from {response.url} : {response.json()['error']}")
@@ -177,47 +167,10 @@ class ChargepointSpider(Spider):
             yield self.make_station_list_request(bounds, station_list["page_offset"])
 
         for station in station_list.get("stations", []):
-            # yield self.parse_station_in_list(station)
             yield JsonRequest(
                 f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
                 callback=self.parse_standalone_station,
-                priority=1,
             )
-
-    def parse_station_in_list(self, station: dict):
-        item = DictParser.parse(station)
-
-        item["name"] = " / ".join(filter(None, [station.get("name1"), station.get("name2")])).title()
-        item["ref"] = station["device_id"]
-        item["website"] = f"https://driver.chargepoint.com/stations/{station['device_id']}"
-        item["extras"]["network"] = station["network_display_name"]
-        item["extras"]["capacity"] = station["total_port_count"]
-
-        if station.get("access_restriction", "NONE") != "NONE":
-            item["extras"]["access"] = "private"
-
-        apply_yes_no(
-            Extras.WHEELCHAIR, item, station.get("parking_accessibility") in ("DISABLED_PARKING", "VAN_ACCESSIBLE")
-        )
-        apply_yes_no(Extras.FEE, item, station["payment_type"] == "paid", station["payment_type"] != "free")
-
-        maxPowerPerSocket = defaultdict(float)
-        for port in station["ports"]:
-            if port["port_type"] in SOCKET_TYPES:
-                socket_type = SOCKET_TYPES[port["port_type"]]
-            else:
-                self.logger.debug(f"On station {station['device_id']}: unknown socket type {port['port_type']}")
-                self.crawler.stats.inc_value(f"atp/{self.name}/unhandled_socket_type/{port['port_type']}")
-                socket_type = "unknown"
-            apply_yes_no(f"socket:{socket_type}", item, True)
-            if "available_power" in port:
-                maxPowerPerSocket[socket_type] = max(maxPowerPerSocket[socket_type], float(port["available_power"]))
-        for socket_type, max_power in maxPowerPerSocket.items():
-            item["extras"][f"socket:{socket_type}:output"] = f"{max_power} kW"
-
-        apply_category(Categories.CHARGE_POINT, item)
-
-        return item
 
     def convertFee(self, price: dict, fee: dict, item: Feature) -> None:
         if len(fee) > 1:
@@ -261,11 +214,15 @@ class ChargepointSpider(Spider):
         if station.get("accessRestriction", "NONE") != "NONE":
             item["extras"]["access"] = "private"
 
+        if station["portsInfo"]["dc"]:
+            item["extras"]["frequency"] = "0"
+
         apply_yes_no(
             Extras.WHEELCHAIR, item, station.get("parkingAccessibility") in ("DISABLED_PARKING", "VAN_ACCESSIBLE")
         )
 
         maxPowerPerSocket = defaultdict(float)
+        numConnectorsPerSocket = defaultdict(int)
         for port in station["portsInfo"].get("ports", []):
             if "powerRange" in port and port["powerRange"]["unit"] != "kW":
                 self.logger.error(
@@ -274,7 +231,7 @@ class ChargepointSpider(Spider):
                 continue
             for connector in port["connectorList"]:
                 socket_type = self.getSocketType(connector)
-                apply_yes_no(f"socket:{socket_type}", item, True)
+                numConnectorsPerSocket[socket_type] += 1
                 if "powerRange" in port:
                     maxPowerPerSocket[socket_type] = max(
                         maxPowerPerSocket[socket_type], float(port["powerRange"]["max"])
@@ -284,6 +241,8 @@ class ChargepointSpider(Spider):
         for connector in station["portsInfo"].get("sitePortInfoList", []):
             socket_type = self.getSocketType(connector)
             apply_yes_no(f"socket:{socket_type}", item, True)
+        for socket_type, count in numConnectorsPerSocket.items():
+            item["extras"][f"socket:{socket_type}"] = str(count)
 
         if "stationPrice" in station:
             price = station["stationPrice"]
