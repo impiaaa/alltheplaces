@@ -1,4 +1,5 @@
 import json
+import time
 import urllib.parse
 from collections import defaultdict
 
@@ -8,13 +9,14 @@ from scrapy.http import JsonRequest
 
 from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
+from locations.hours import DAYS, DAYS_3_LETTERS, OpeningHours
 from locations.items import Feature
 
 SOCKET_TYPES = {
     "CCS1": "type1_combo",
     "CCS2": "type2_combo",
     "CHAdeMO": "chademo",
-    "CHAdeMO / Combo": "chademo_combo",  # ???
+    "CHAdeMO / Combo": "chademo",  # ???
     "Combo": "type1_combo",
     "DOMESTIC-E": "typee",
     "J1772": "type1",
@@ -37,36 +39,44 @@ UNITS = {
     "KWH": "kWh",
     "MINUTE": "minute",
 }
+DAYS_MAP = {three.lower(): [two] for two, three in zip(DAYS, DAYS_3_LETTERS)}
+DAYS_MAP["alldays"] = DAYS
+
+
+def convertFixedFeeAmountUnit(price: dict, amount, unit: str | None) -> str:
+    if unit is None or unit == "SESSION":
+        return f"{amount} {price['currencyCode']}"
+    else:
+        return f"{amount} {price['currencyCode']}/{UNITS[unit]}"
 
 
 def convertFixedFee(price: dict, fee: dict) -> str:
-    if fee["unit"] == "SESSION":
-        return f"{fee['amount']} {price['currencyCode']}"
+    return convertFixedFeeAmountUnit(price, fee["amount"], fee.get("unit"))
+
+
+def asOpeningHoursInRestriction(hours) -> str:
+    s = hours.as_opening_hours()
+    if ";" in s:
+        return f"({s})"
     else:
-        return f"{fee['amount']} {price['currencyCode']}/{UNITS[fee['unit']]}"
-
-
-def convertTime(t: int) -> str:
-    return f"{t//3600:02}:{(t//60)%60:02}"
+        return s.removeprefix("Mo-Su ")
 
 
 def convertTouFeeList(price: dict, dayFees: list) -> str:
-    charges = []
+    charges = {}
     for dayFee in dayFees:
-        day = {
-            "mon": "Mo ",
-            "tue": "Tu ",
-            "wed": "We ",
-            "thu": "Th ",
-            "fri": "Fr ",
-            "sat": "Sa ",
-            "sun": "Su ",
-            "alldays": "",
-        }[dayFee["day"]]
-        charges.append(
-            f"{convertFixedFee(price, dayFee['fee'])} @ {day}{convertTime(dayFee['startTime'])}-{convertTime(dayFee['endTime'])}"
+        if dayFee["startTime"] == dayFee["endTime"]:
+            continue
+        fee = (dayFee["fee"]["amount"], dayFee["fee"]["unit"])
+        if fee not in charges:
+            charges[fee] = OpeningHours()
+        charges[fee].add_days_range(
+            DAYS_MAP[dayFee["day"]], time.gmtime(dayFee["startTime"]), time.gmtime(dayFee["endTime"])
         )
-    return "; ".join(charges)
+    return "; ".join(
+        f"{convertFixedFeeAmountUnit(price, amount, unit)} @ {asOpeningHoursInRestriction(days)}"
+        for (amount, unit), days in charges.items()
+    )
 
 
 class ChargepointSpider(Spider):
@@ -99,10 +109,10 @@ class ChargepointSpider(Spider):
     async def start(self):
         yield self.make_map_data_request(
             {
-                "sw_lon": -180.0,
-                "sw_lat": -90.0,
-                "ne_lon": 180.0,
-                "ne_lat": 90.0,
+                "sw_lon": -122.20266475,
+                "sw_lat": 36.89302569,
+                "ne_lon": -121.20838296,
+                "ne_lat": 37.48473243,
             }
         )
 
@@ -139,7 +149,7 @@ class ChargepointSpider(Spider):
             yield JsonRequest(
                 f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
                 callback=self.parse_standalone_station,
-                priority=-1,
+                priority=1,
             )
 
     def parse_station_list(self, response, bounds: dict):
@@ -171,13 +181,13 @@ class ChargepointSpider(Spider):
             yield JsonRequest(
                 f"https://mc.chargepoint.com/map-prod/v3/station/info?deviceId={station['device_id']}",
                 callback=self.parse_standalone_station,
-                priority=-1,
+                priority=1,
             )
 
     def parse_station_in_list(self, station: dict):
         item = DictParser.parse(station)
 
-        item["name"] = " / ".join(filter(None, [station.get("name1"), station.get("name2")]))
+        item["name"] = " / ".join(filter(None, [station.get("name1"), station.get("name2")])).title()
         item["ref"] = station["device_id"]
         item["website"] = f"https://driver.chargepoint.com/stations/{station['device_id']}"
         item["extras"]["network"] = station["network_display_name"]
@@ -210,23 +220,24 @@ class ChargepointSpider(Spider):
         return item
 
     def convertFee(self, price: dict, fee: dict, item: Feature) -> None:
-        if "durationBasedFee" in fee:
-            durationBasedFee = fee["durationBasedFee"]
+        if len(fee) > 1:
+            self.logger.warning(f"Station {item['ref']} has multiple available fee types: {fee}")
+        if durationBasedFee := fee.get("durationBasedFee"):
             item["extras"][
                 "charge:conditional"
-            ] = f"{durationBasedFee['initialFee']['amount']} {price['currencyCode']} @ stay < {durationBasedFee['initialFee']['duration'] / 3600} hours"
-            item["extras"]["charge"] = f"{durationBasedFee['nextFee']['amount']} {price['currencyCode']}"
-        elif "fixedFee" in fee:
-            item["extras"]["charge"] = convertFixedFee(price, fee["fixedFee"])
-        elif "touFeeList" in fee:
-            item["extras"]["charge:conditional"] = convertTouFeeList(price, fee["touFeeList"])
-        elif "chargingBasedFee" in fee:
-            if "whileNotCharging" in fee:
-                item["extras"]["charge"] = convertFixedFee(price, fee["whileNotCharging"])
-            if "whileCharging" in fee:
-                item["extras"]["charge:conditional"] = f'{convertFixedFee(price, fee["whileCharging"])} @ "charging"'
+            ] = f"{convertFixedFee(price, durationBasedFee['initialFee'])} @ stay < {durationBasedFee['initialFee']['duration'] / 3600} hours"
+            item["extras"]["charge"] = convertFixedFee(price, durationBasedFee["nextFee"])
+        elif fixedFee := fee.get("fixedFee"):
+            item["extras"]["charge"] = convertFixedFee(price, fixedFee)
+        elif touFeeList := fee.get("touFeeList"):
+            item["extras"]["charge:conditional"] = convertTouFeeList(price, touFeeList)
+        elif chargingBasedFee := fee.get("chargingBasedFee"):
+            if whileNotCharging := chargingBasedFee.get("whileNotCharging"):
+                item["extras"]["charge"] = convertFixedFee(price, whileNotCharging)
+            if whileCharging := chargingBasedFee.get("whileCharging"):
+                item["extras"]["charge:conditional"] = f'{convertFixedFee(price, whileCharging)} @ "charging"'
         else:
-            self.logger.error(f"No supported fee scheme found on station {item['ref']}, available: {fee.keys()}")
+            self.logger.error(f"No supported fee type found on station {item['ref']}: {fee}")
 
     def getSocketType(self, connector: dict) -> str:
         if connector["displayPlugType"] in SOCKET_TYPES:
@@ -239,7 +250,7 @@ class ChargepointSpider(Spider):
         station = response.json()
         item = DictParser.parse(station)
 
-        item["name"] = " / ".join(filter(None, station.get("name", [])))
+        item["name"] = " / ".join(filter(None, station.get("name", []))).title()
         item["ref"] = station["deviceId"]
         item["website"] = f"https://driver.chargepoint.com/stations/{station['deviceId']}"
         item["extras"]["model"] = station.get("modelNumber")
@@ -278,15 +289,17 @@ class ChargepointSpider(Spider):
             price = station["stationPrice"]
             apply_yes_no(Extras.FEE, item, not price.get("free", False), False)
             if not price.get("free", False) and "currencyCode" in price:
-                if "energyFee" in price:
-                    convertFee(price, price["energyFee"], item)
-                elif "parkingFee" in price:
-                    convertFee(price, price["parkingFee"], item)
-                elif "flatFee" in price:
-                    item["extras"]["charge"] = convertFixedFee(price, price["flatFee"])
+                if energyFee := price.get("energyFee"):
+                    self.convertFee(price, energyFee, item)
+                elif parkingFee := price.get("parkingFee"):
+                    self.convertFee(price, parkingFee, item)
+                elif flatFee := price.get("flatFee"):
+                    item["extras"]["charge"] = convertFixedFee(price, flatFee)
+                elif guestFee := price.get("guestFee"):
+                    item["extras"]["charge"] = convertFixedFee(price, guestFee)
                 else:
                     self.logger.error(
-                        f"No supported pricing scheme found on station {station['deviceId']}; available: {price.keys()}"
+                        f"No supported pricing scheme found on station {station['deviceId']}; available: {price}"
                     )
 
         apply_category(Categories.CHARGE_POINT, item)
