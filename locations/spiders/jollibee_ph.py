@@ -48,8 +48,8 @@ class JollibeePHSpider(Spider):
             elif field_attrs["type"] == "office-hours":
                 value = OpeningHours()
                 for row in field.xpath(".//*[@class='office-hours__item']"):
-                    day = row.xpath(".//*[@class='office-hours__item-label']/text()").get()
-                    hours = row.xpath(".//*[@class='office-hours__item-slots']/text()").get()
+                    day = row.xpath(".//*[@class='office-hours__item-label']//text()").get()
+                    hours = row.xpath(".//*[@class='office-hours__item-slots']//text()").get()
                     if hours == "Open 24 hours":
                         hours = "00:00-23:59"
                     value.add_ranges_from_string(f"{day} {hours}")

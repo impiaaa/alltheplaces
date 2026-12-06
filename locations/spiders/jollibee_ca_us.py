@@ -4,9 +4,9 @@ from urllib.parse import unquote
 
 from scrapy.spiders import SitemapSpider
 
+from locations.categories import Categories, Extras, PaymentMethods, apply_category, apply_yes_no
 from locations.hours import OpeningHours
 from locations.structured_data_spider import StructuredDataSpider
-from locations.categories import Categories, Extras, PaymentMethods, apply_category, apply_yes_no
 
 
 class JollibeeCAUSSpider(SitemapSpider, StructuredDataSpider):
@@ -16,9 +16,7 @@ class JollibeeCAUSSpider(SitemapSpider, StructuredDataSpider):
         "brand_wikidata": "Q37614",
     }
     sitemap_urls = ["https://locations.jollibeefoods.com/sitemap.xml"]
-    sitemap_rules = [
-        (r"/(?P<country>[a-z]+)/(?P<state>[a-z]+)/(?P<city>[a-z-]+)/(?P<addr>[a-z0-9.()-]+)$", "parse")
-    ]
+    sitemap_rules = [(r"/(?P<country>[a-z]+)/(?P<state>[a-z]+)/(?P<city>[a-z-]+)/(?P<addr>[a-z0-9.()-]+)$", "parse")]
     search_for_facebook = False
     search_for_twitter = False
 
