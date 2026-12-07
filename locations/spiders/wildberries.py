@@ -7,7 +7,7 @@ from locations.hours import DAYS_RU, DELIMITERS_RU, NAMED_DAY_RANGES_RU, NAMED_T
 
 class WildberriesSpider(scrapy.Spider):
     name = "wildberries"
-    allowed_domains = ["www.wildberries.ru"]
+    allowed_domains = ["wbbasket.ru", "wildberries.ru"]
     start_urls = ["https://static-basket-01.wbbasket.ru/vol0/data/all-poo-fr-v10.json"]
     item_attributes = {"brand": "Wildberries", "brand_wikidata": "Q24933714"}
 
@@ -41,6 +41,6 @@ class WildberriesSpider(scrapy.Spider):
             try:
                 oh = OpeningHours()
                 oh.add_ranges_from_string(hours, DAYS_RU, NAMED_DAY_RANGES_RU, NAMED_TIMES_RU, DELIMITERS_RU)
-                item["opening_hours"] = oh.as_opening_hours()
+                item["opening_hours"] = oh
             except Exception as e:
                 self.logger.warning(f"Failed to parse opening hours: {hours}, error: {e}")

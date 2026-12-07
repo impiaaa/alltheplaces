@@ -1,43 +1,44 @@
-import scrapy
+from typing import Any, Iterable
 
-from locations.dict_parser import DictParser
-from locations.pipelines.address_clean_up import merge_address_lines
+import chompjs
+from scrapy.http import Response
+from scrapy.spiders import SitemapSpider
+
+from locations.categories import Categories, Extras, apply_category, apply_yes_no
+from locations.items import Feature, set_closed
+from locations.structured_data_spider import StructuredDataSpider
 
 
-class PizzaExpressGBSpider(scrapy.Spider):
+class PizzaExpressGBSpider(SitemapSpider, StructuredDataSpider):
     name = "pizza_express_gb"
     item_attributes = {"brand": "PizzaExpress", "brand_wikidata": "Q662845"}
-    start_urls = ["https://www.pizzaexpress.com/api/restaurants/FindRestaurantsByLatLong?limit=2000"]
+    sitemap_urls = ["https://locations.pizzaexpress.com/sitemap.xml"]
+    sitemap_rules = [(r"com/(?!restaurants)[^/]+$", "parse_sd")]
+    wanted_types = ["FoodEstablishment"]
+    drop_attributes = {"image", "name", "facebook"}
 
-    def parse(self, response):
-        for i in response.json():
-            item = DictParser.parse(i)
+    def post_process_item(self, item: Feature, response: Response, ld_data: dict, **kwargs: Any) -> Iterable[Feature]:
+        item["ref"] = response.url
+        item["branch"] = response.xpath("//h1/text()").get()
+        if item.get("postcode", "").startswith("JE"):
+            item["country"] = "JE"
 
-            item["ref"] = i["restaurantId"]
-            item["addr_full"] = i["fullAddress"]
-            item["postcode"] = i["Postcode"]
-            item["street_address"] = merge_address_lines(
-                [
-                    i["Address1"],
-                    i["Address2"],
-                    i["Address3"],
-                ],
-            )
+        for block in response.xpath('//script[@type="application/ld+json"]/text()').getall():
+            if geo := chompjs.parse_js_object(block).get("credentialSubject", {}).get("geo"):
+                item["lat"] = geo.get("latitude")
+                item["lon"] = geo.get("longitude")
 
-            if i["Location"] == "":
-                item["city"] = i["fullAddress"].split(", ")[-2]
-            else:
-                item["city"] = i["Location"]
+        facilities = response.xpath("//span/text()").getall()
+        apply_yes_no(Extras.WIFI, item, "WiFi" in facilities)
+        apply_yes_no(Extras.OUTDOOR_SEATING, item, "Outdoor Dining" in facilities)
+        apply_yes_no(Extras.DELIVERY, item, "Delivery" in facilities)
+        apply_yes_no(Extras.TAKEAWAY, item, "Collection" in facilities)
 
-            if item["city"] == "Jersey":
-                item["country"] = "JE"
-            else:
-                item["country"] = "GB"
+        if response.xpath('//span[contains(text(), "is permanently closed")]'):
+            set_closed(item)
 
-            if img := i.get("image"):
-                if img.get("MediaExists"):
-                    item["image"] = "https://www.pizzaexpress.com" + img["Src"]
+        if response.xpath('//span[contains(text(), "no dine-in is available")]'):
+            item["extras"]["takeaway"] = "only"
+        apply_category(Categories.RESTAURANT, item)
 
-            item["website"] = "https://www.pizzaexpress.com" + i["link"]
-
-            yield item
+        yield item

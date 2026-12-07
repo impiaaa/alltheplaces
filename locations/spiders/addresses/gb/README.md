@@ -75,8 +75,7 @@ Ordnance Survey release a number of postcode datasets:
 ### Postcodes
 
 All is not lost, Office for National Statistics (ONS not Ordnance Survey)
-release [National Statistics UPRN Lookup](https://www.ons.gov.uk/methodology/geography/geographicalproducts/nationalstatisticsaddressproducts) (
-NSUL).
+release [National Statistics UPRN Lookup](https://www.ons.gov.uk/methodology/geography/geographicalproducts/nationalstatisticsaddressproducts) (NSUL).
 This IS Open Data, released under the [Open Government Licence](https://www.ons.gov.uk/methodology/geography/licences).
 This includes UPRNs and Postcodes (only postcodes available in Code-Point Open so no Northern Ireland).
 For these UPRNs we can assign postcodes or build polygons.
@@ -87,7 +86,7 @@ For these UPRNs we can assign postcodes or build polygons.
 a [postal town](https://wiki.openstreetmap.org/wiki/Key:addr:city).
 These can generally be computed from the postcode.
 
-[postal_towns.csv](postal_towns.csv) is generated from OSM, most common `addr:city` for the outward code.
+[postal_cities.csv](postal_cities.csv) is generated from OSM, most common `addr:city` for the outward code.
 
 ## OpenStreetMap
 
@@ -104,27 +103,99 @@ requests.
 The resulting data set(s) are then assigned postcodes and co-ordinates from public OS and ONS data by
 Owen and published. Others are helping.
 
-| Council               | Status                                                                                                                                                                                             |
-|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Barnet                | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr23.htm) blog entry.                                                                                                                     |
-| Birmingham City       | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr11.htm) blog entry.                                                                                                                     |
-| Bradford              | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr29.htm) blog entry.                                                                                                                     |
-| Brighton & Hove City  | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr26.htm) blog entry.                                                                                                                     |
-| Bristol City          | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr19.htm) blog entry.                                                                                                                     |
-| Buckinghamshire       | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr22.htm) blog entry.                                                                                                                     |
-| Cheshire East         | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr28.htm) blog entry.                                                                                                                     |
-| City of Wolverhampton | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr24.htm) blog entry.                                                                                                                     |
-| Cornwall              | [Council tax data](https://www.cornwall.gov.uk/council-tax/your-council-tax-bill/council-tax-data/) + [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr14.htm) blog entry.               |
-| Dorset                | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr20.htm) blog entry.                                                                                                                     |
-| Durham County         | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr17.htm) blog entry.                                                                                                                     |
-| Leeds City            | [Council Tax Bands](https://datamillnorth.org/dataset/council-tax-bands-of-all-properties-in-leeds-em7lg) released ([Owen Boswarva](https://www.owenboswarva.com/blog/post-addr9.htm) blog entry). |
-| Lichfield District    | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr11.htm) blog entry.                                                                                                                     |
-| London (Camden)       | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr21.htm) blog entry.                                                                                                                     |
-| London (Hackney)      | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr12.htm) blog entry.                                                                                                                     |
-| London (Islington)    | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr15.htm) blog entry.                                                                                                                     |
-| Manchester City       | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr25.htm) blog entry.                                                                                                                     |
-| Rushcliffe Borough    | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr13.htm) blog entry.                                                                                                                     |
-| Sheffield City        | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr16.htm) blog entry.                                                                                                                     |
-| West Northamptonshire | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr27.htm) blog entry.                                                                                                                     |
-| Wigan                 | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr30.htm) blog entry.                                                                                                                     |
-| Wiltshire             | [Owen Boswarva](https://www.owenboswarva.com/blog/post-addr18.htm) blog entry.                                                                                                                     |
+| Local Authority                               | Links                                                                                                                                 |
+|-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| Aberdeenshire Council                         | https://www.owenboswarva.com/blog/post-addr47.htm                                                                                     |
+| Arun District Council                         | https://www.owenboswarva.com/blog/post-addr67.htm                                                                                     |
+| Barnet Council                                | https://www.owenboswarva.com/blog/post-addr23.htm                                                                                     |
+| Basildon Borough Council                      | https://www.owenboswarva.com/blog/post-addr76.htm                                                                                     |
+| Basingstoke and Deane Borough Council         | https://www.owenboswarva.com/blog/post-addr108.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_19                  |
+| Birmingham City Council                       | https://www.owenboswarva.com/blog/post-addr11.htm                                                                                     |
+| Blackburn with Darwen Borough Council         | https://www.owenboswarva.com/blog/post-addr92.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_3                                                                     |
+| Borough Council of King's Lynn & West Norfolk | https://www.owenboswarva.com/blog/post-addr66.htm                                                                                     |
+| Bradford Council                              | https://www.owenboswarva.com/blog/post-addr29.htm                                                                                     |
+| Brent Council                                 | https://www.owenboswarva.com/blog/post-addr49.htm                                                                                     |
+| Brighton & Hove City Council                  | https://www.owenboswarva.com/blog/post-addr26.htm                                                                                     |
+| Bristol City Council                          | https://www.owenboswarva.com/blog/post-addr19.htm                                                                                     |
+| Broadland District Council                    | https://www.owenboswarva.com/blog/post-addr80.htm                                                                                     |
+| Broxtowe Borough Council                      | https://www.owenboswarva.com/blog/post-addr77.htm                                                                                     |
+| Buckinghamshire Council                       | https://www.owenboswarva.com/blog/post-addr22.htm                                                                                     |
+| Calderdale Council                            | https://www.owenboswarva.com/blog/post-addr79.htm                                                                                     |
+| Camden Council                                | https://www.owenboswarva.com/blog/post-addr21.htm                                                                                     |
+| Cheshire East Council                         | https://www.owenboswarva.com/blog/post-addr28.htm                                                                                     |
+| Cheshire West and Chester Council             | https://www.owenboswarva.com/blog/post-addr69.htm                                                                                     |
+| Chichester District Council                   | https://www.owenboswarva.com/blog/post-addr100.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_11                                                                    |
+| Chorley Council                               | https://www.owenboswarva.com/blog/post-addr114.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_24                                                                    |
+| City of Doncaster Council                     | https://www.owenboswarva.com/blog/post-addr59.htm                                                                                     |
+| City of Wolverhampton Council                 | https://www.owenboswarva.com/blog/post-addr24.htm                                                                                     |
+| Cornwall Council                              | https://www.cornwall.gov.uk/council-tax/your-council-tax-bill/council-tax-data/ https://www.owenboswarva.com/blog/post-addr14.htm     |
+| Dorset Council                                | https://www.owenboswarva.com/blog/post-addr20.htm                                                                                     |
+| Dundee City Council                           | FoI request lodged (2025-10-29), never responded.                                                                                     |
+| Durham County Council                         | https://www.owenboswarva.com/blog/post-addr17.htm                                                                                     |
+| Ealing Council                                | https://www.owenboswarva.com/blog/post-addr39.htm                                                                                     |
+| East Hertfordshire District Council           | https://www.owenboswarva.com/blog/post-addr109.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_20                                                                    |
+| East Riding of Yorkshire Council              | https://www.owenboswarva.com/blog/post-addr78.htm                                                                                     |
+| East Suffolk Council                          | https://www.owenboswarva.com/blog/post-addr55.htm                                                                                     |
+| Edinburgh City                                | https://edinburgh.axlr8.uk/disclose/ FoI request 58303                                                                                |
+| Gateshead Council                             | https://www.owenboswarva.com/blog/post-addr58.htm                                                                                     |
+| Gedling Borough Council                       | https://www.owenboswarva.com/blog/post-addr85.htm                                                                                     |
+| Glasgow City Council                          | https://www.owenboswarva.com/blog/post-addr61.htm                                                                                     |
+| Gwynedd Council                               | https://www.owenboswarva.com/blog/post-addr111.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_23                                                                    |
+| Hackney Council                               | https://www.owenboswarva.com/blog/post-addr12.htm                                                                                     |
+| Halton Borough Council                        | https://www.owenboswarva.com/blog/post-addr119.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_30                                                                    |
+| Haringey Council                              | https://www.owenboswarva.com/blog/post-addr52.htm                                                                                     |
+| Herefordshire Council                         | https://www.owenboswarva.com/blog/post-addr97.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_8                                                                     |
+| High Peak Borough Council                     | https://www.owenboswarva.com/blog/post-addr72.htm                                                                                     |
+| Horsham District Council                      | https://www.owenboswarva.com/blog/post-addr93.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_4                                                                     |
+| Ipswich Borough Council                       | https://www.owenboswarva.com/blog/post-addr32.htm                                                                                     |
+| Isle of Wight Council                         | https://www.whatdotheyknow.com/request/current_list_of_assigned_council https://www.whatdotheyknow.com/request/os_communications https://www.owenboswarva.com/blog/post-addr38.htm             |
+| Islington Council                             | https://www.owenboswarva.com/blog/post-addr15.htm                                                                                     |
+| Knowsley Council                              | https://www.owenboswarva.com/blog/post-addr103.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_13                                                                    |
+| Leeds City Council                            | https://datamillnorth.org/dataset/council-tax-bands-of-all-properties-in-leeds-em7lg https://www.owenboswarva.com/blog/post-addr9.htm |
+| Lewisham Council                              | https://www.owenboswarva.com/blog/post-addr48.htm                                                                                     |
+| Lichfield District Council                    | https://www.owenboswarva.com/blog/post-addr11.htm                                                                                     |
+| London Borough of Bexley                      | https://www.owenboswarva.com/blog/post-addr49.htm                                                                                     |
+| London Borough of Richmond upon Thames        | https://www.owenboswarva.com/blog/post-addr56.htm                                                                                     |
+| Luton Council                         | https://www.owenboswarva.com/blog/post-addr90.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_2                                                                     |
+| Manchester City Council                       | https://www.owenboswarva.com/blog/post-addr25.htm                                                                                     |
+| Mansfield District Council                    | https://www.owenboswarva.com/blog/post-addr53.htm                                                                                     |
+| Merton Council                                | https://www.owenboswarva.com/blog/post-addr54.htm                                                                                     |
+| Milton Keynes City Council                    | https://www.owenboswarva.com/blog/post-addr46.htm                                                                                     |
+| Neath Port Talbot Council                     | https://www.owenboswarva.com/blog/post-addr71.htm                                                                                     |
+| Newcastle City Council                        | https://www.owenboswarva.com/blog/post-addr36.htm                                                                                     |
+| Newham Council                                | https://www.owenboswarva.com/blog/post-addr43.htm                                                                                     |
+| North Lanarkshire Council                     | https://www.owenboswarva.com/blog/post-addr45.htm                                                                                     |
+| North Norfolk District Council                | https://www.owenboswarva.com/blog/post-addr73.htm                                                                                     |
+| North Northamptonshire Council                | https://www.owenboswarva.com/blog/post-addr31.htm                                                                                     |
+| North Tyneside Council                        | https://www.datadaptive.com/addr/                                                                                                     |
+| Northumberland County Council                 | https://www.owenboswarva.com/blog/post-addr37.htm                                                                                     |
+| Norwich City Council                          | https://www.owenboswarva.com/blog/post-addr82.htm                                                                                     |
+| Peterborough City Council                     | https://www.owenboswarva.com/blog/post-addr68.htm                                                                                     |
+| Plymouth City Council                         | https://www.owenboswarva.com/blog/post-addr35.htm                                                                                     |
+| Reigate and Banstead Borough Council          | https://www.owenboswarva.com/blog/post-addr112.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_22                                                                    |
+| Rhondda Cynon Taf County Borough Council      | https://www.owenboswarva.com/blog/post-addr41.htm                                                                                     |
+| Rochdale Borough Council                      | https://www.owenboswarva.com/blog/post-addr65.htm                                                                                     |
+| Royal Borough of Greenwich                    | https://www.owenboswarva.com/blog/post-addr40.htm                                                                                     |
+| Rushcliffe Borough Council                    | https://www.owenboswarva.com/blog/post-addr13.htm https://www.owenboswarva.com/blog/post-addr60.htm                                   |
+| Sheffield City Council                        | https://www.owenboswarva.com/blog/post-addr16.htm                                                                                     |
+| Somerset Council                              | https://www.owenboswarva.com/blog/post-addr42.htm                                                                                     |
+| South Norfolk District Council                | https://www.owenboswarva.com/blog/post-addr81.htm                                                                                     |
+| South Ribble Borough Council                  | https://www.owenboswarva.com/blog/post-addr117.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_28                                                                                    |
+| Southampton City Council                      | https://www.owenboswarva.com/blog/post-addr64.htm                                                                                     |
+| Southend-on-Sea City Council                  | https://www.owenboswarva.com/blog/post-addr105.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_15                                                                    |
+| Southwark Council                             | https://www.owenboswarva.com/blog/post-addr33.htm                                                                                     |
+| Staffordshire Moorlands District Council      | https://www.owenboswarva.com/blog/post-addr74.htm                                                                                     |
+| Stockport Metropolitan Borough Council        | https://www.owenboswarva.com/blog/post-addr34.htm                                                                                     |
+| Stoke-on-Trent City Council                   | https://www.owenboswarva.com/blog/post-addr70.htm                                                                                     |
+| Stratford-on-Avon District Council            | https://www.owenboswarva.com/blog/post-addr101.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_12                                                                    |
+| Tameside Metropolitan Borough Council         | https://www.owenboswarva.com/blog/post-addr62.htm                                                                                     |
+| Tendring District Council                     | https://www.owenboswarva.com/blog/post-addr75.htm                                                                                     |
+| Test Valley Borough Council                   | https://www.owenboswarva.com/blog/post-addr96.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_7                                                                     |
+| Tewkesbury Borough Council                    | https://www.owenboswarva.com/blog/post-addr83.htm                                                                                     |
+| Wandsworth Council                            | https://www.owenboswarva.com/blog/post-addr57.htm                                                                                     |
+| Warwick District Council                      | https://www.owenboswarva.com/blog/post-addr94.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_5                                                                     |
+| Wealden District Council                      | https://www.owenboswarva.com/blog/post-addr115.htm https://www.whatdotheyknow.com/request/re_council_tax_band_data_26                                                                    |
+| West Northamptonshire Council                 | https://www.owenboswarva.com/blog/post-addr27.htm                                                                                     |
+| West Suffolk Council                          | https://www.owenboswarva.com/blog/post-addr63.htm                                                                                     |
+| Wigan Council                                 | https://www.owenboswarva.com/blog/post-addr30.htm                                                                                     |
+| Wiltshire Council                             | https://www.owenboswarva.com/blog/post-addr18.htm                                                                                     |

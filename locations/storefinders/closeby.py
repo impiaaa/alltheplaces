@@ -17,7 +17,7 @@ class ClosebySpider(Spider):
     hexadecimal value (regex: "[\\da-f]{32}").
     """
 
-    dataset_attributes = {"source": "api", "api": "closeby.co"}
+    dataset_attributes: dict = {"source": "api", "api": "closeby.co"}
     api_key: str
 
     async def start(self) -> AsyncIterator[JsonRequest]:
@@ -28,6 +28,7 @@ class ClosebySpider(Spider):
             self.pre_process_data(feature)
 
             item = DictParser.parse(feature)
+            item["lon"], item["lat"], _ = feature["geometry"]["coordinates"]
             item["addr_full"] = feature.get("address_full")
 
             yield from self.post_process_item(item, response, feature) or []

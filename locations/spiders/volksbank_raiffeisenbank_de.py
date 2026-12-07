@@ -3,7 +3,7 @@ from typing import Any, AsyncIterator
 from scrapy import Spider
 from scrapy.http import JsonRequest, Response
 
-from locations.categories import Categories, apply_category
+from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
 from locations.hours import OpeningHours
 
@@ -11,8 +11,8 @@ from locations.hours import OpeningHours
 class VolksbankRaiffeisenbankDESpider(Spider):
     name = "volksbank_raiffeisenbank_de"
     item_attributes = {"brand": "Volksbank Raiffeisenbank", "brand_wikidata": "Q1361800"}
-    custom_settings = {"DEFAULT_REQUEST_HEADERS": {"token": "2MEN71Lg25DxWLysCqC94b2H"}}
-    template_url = "https://api.geno-datenhub.de/places?_latitude={lat}&_longitude={lon}&kind[]={category}&_per_page=1000&_page={page}&_radius=5000000"
+    custom_settings = {"DEFAULT_REQUEST_HEADERS": {"token": "2MEN71Lg25DxWLysCqC94b2H"}, "ROBOTSTXT_OBEY": False}
+    template_url = "https://api.geno-datenhub.de/locations?_latitude={lat}&_longitude={lon}&kind[]={category}&_per_page=1000&_page={page}&_radius=5000000"
 
     async def start(self) -> AsyncIterator[JsonRequest]:
         for lat, lon in [(53.3964452, 10.4589624), (48.0927718, 10.5688257)]:
@@ -25,18 +25,30 @@ class VolksbankRaiffeisenbankDESpider(Spider):
 
     def parse(self, response: Response, **kwargs: Any) -> Any:
         for bank in response.json()["data"]:
-            if "contact" in bank:
-                bank["contact"]["phone"] = bank["contact"].pop("i18n_phone_number")
             bank["latitude"] = bank["address"].pop("latitude")
             bank["longitude"] = bank["address"].pop("longitude")
             item = DictParser.parse(bank)
+            if "contact" in bank:
+                item["phone"] = bank["contact"]["i18n_phone_number"]
+            item["ref"] = str(item["ref"]) + f' -{response.meta["category"].upper()}'
             item["street_address"] = item.pop("street", "")
-            item["website"] = bank["links"].get("detail_page_url") or bank["links"]["url"]
+            if website := bank["additional_infos"].get("detail_page_url"):
+                item["website"] = (
+                    website.replace("//hhttps//", "//")
+                    .replace("//https/", "//")
+                    .replace("//http/", "//")
+                    .replace(",", ".")
+                )
             item["opening_hours"] = self.parse_hours(bank["opening_hours"])
-            item["extras"]["services"] = bank["services"]
+            services = bank["services"]
+            apply_yes_no(Extras.WHEELCHAIR, item, services["wheelchair_accessible"])
             item["operator"] = bank["institute"]["name"]
-            if bank["kind"] == "atm":
+            if item["operator"].startswith("Sparda-Bank"):
+                item["brand"] = "Sparda-Bank"
+                item["brand_wikidata"] = "Q2307136"
+            if response.meta["category"] == "atm":
                 apply_category(Categories.ATM, item)
+                apply_yes_no(Extras.CASH_IN, item, services["deposit_machine"])
             else:
                 apply_category(Categories.BANK, item)
             yield item

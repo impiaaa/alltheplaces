@@ -1,5 +1,8 @@
+import re
+from datetime import datetime
 from json import JSONDecodeError, loads
 from typing import Any, AsyncIterator, Iterable
+from urllib.parse import urlsplit
 
 from scrapy import Spider
 from scrapy.http import JsonRequest, TextResponse
@@ -22,16 +25,26 @@ class RioSeoSpider(Spider):
       - `template`: mandatory parameter, should be either "domain" or "search"
       - `radius`: optional parameter, default value is 20038
       - `limit`: optional parameter, default value is 10000
+      - `website_root`: optional parameter, the brand's public store pages root
+        (such as "https://www.gap.com/stores/"), used in place of the RioSEO
+        hosting domain in each store URL
     """
 
-    dataset_attributes = {"source": "api", "api": "rio_seo"}
+    dataset_attributes: dict = {"source": "api", "api": "rio_seo"}
 
     end_point: str | None = None
     limit: int = 10000
     radius: int = 20038
     template: str = "domain"
+    website_root: str | None = None
 
     async def start(self) -> AsyncIterator[JsonRequest]:
+        if self.end_point is None:
+            raise ValueError("The 'end_point' attribute must be specified.")
+            return
+        if self.template not in ["domain", "search"]:
+            raise ValueError("The 'template' attribute must be specified as either 'domain' or 'search'.")
+            return
         yield JsonRequest(
             f"{self.end_point}/api/getAutocompleteData?template={self.template}&level={self.template}",
             callback=self.parse_autocomplete,
@@ -49,7 +62,7 @@ class RioSeoSpider(Spider):
         map_list = map_list.removeprefix('<div class="tlsmap_list">')
         map_list = map_list.removesuffix(",</div>")
         map_list = map_list.replace("\t", " ")
-        data = loads(f"[{map_list}]")
+        data = loads(f"[{map_list}]", strict=False)
 
         if len(data) == self.limit:
             self.logger.warning(f"Received {len(data)} entries, the limit may need to be raised")
@@ -61,7 +74,17 @@ class RioSeoSpider(Spider):
             feature["phone"] = location["local_phone"]
             feature["image"] = location.get("location_image")
             feature["located_in"] = location.get("shopping_center_name", location.get("location_shopping_center"))
-            feature["extras"]["start_date"] = location.get("opening_date", location.get("grand_opening_date"))
+            if start_date := location.get("opening_date", location.get("grand_opening_date")):
+                for date_format in ("%m/%d/%y", "%m/%d/%Y", "%m-%d-%Y"):
+                    try:
+                        start_date = datetime.strptime(start_date, date_format).date().isoformat()
+                        break
+                    except ValueError:
+                        pass
+                if re.fullmatch(r"\d{4}(-\d{2}){0,2}", start_date):
+                    feature["extras"]["start_date"] = start_date
+            if self.website_root:
+                feature["website"] = self.website_root + urlsplit(location["url"]).path.lstrip("/")
 
             if hours := location.get("hours_sets:primary"):
                 feature["opening_hours"] = self.parse_hours(hours)

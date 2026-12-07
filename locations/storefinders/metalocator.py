@@ -7,15 +7,20 @@ from locations.dict_parser import DictParser
 from locations.hours import OpeningHours
 from locations.items import Feature
 
-# API documentation available at:
-# https://admin.metalocator.com/components/com_locator/assets/documents/api/classes/LocatorControllerAPI.html#method_search
-#
-# To use this spider, specify a brand_id (Itemid in API URLs).
-
 
 class MetaLocatorSpider(Spider):
-    dataset_attributes = {"source": "api", "api": "metalocator.com"}
-    brand_id = None
+    """
+    API documentation available at:
+    https://admin.metalocator.com/components/com_locator/assets/documents/api/classes/LocatorControllerAPI.html#method_search
+
+    To use this spider, specify a `brand_id` attribute, which corresponds to
+    the `Itemid` query attribute in API request URLs that may be observed on
+    storefinder pages.
+    """
+
+    dataset_attributes: dict = {"source": "api", "api": "metalocator.com"}
+    allowed_domains: list[str] = ["code.metalocator.com"]
+    brand_id: str
     custom_settings = {"ROBOTSTXT_OBEY": False}
 
     async def start(self) -> AsyncIterator[JsonRequest]:
@@ -24,7 +29,7 @@ class MetaLocatorSpider(Spider):
     def parse(self, response: TextResponse) -> Iterable[Feature]:
         for location in response.json():
             item = DictParser.parse(location)
-            item.pop("addr_full")
+            item.pop("addr_full", None)
             item["street_address"] = ", ".join(filter(None, [location["address"], location["address2"]]))
             if location.get("hours"):
                 item["opening_hours"] = OpeningHours()

@@ -16,7 +16,7 @@ class UberallSpider(Spider):
     Use by specifying the `key`, and optional filtering via `business_id_filter`
     """
 
-    dataset_attributes = {"source": "api", "api": "uberall.com"}
+    dataset_attributes: dict = {"source": "api", "api": "uberall.com"}
 
     key: str
     business_id_filter: int | None = None
@@ -44,6 +44,7 @@ class UberallSpider(Spider):
             oh = OpeningHours()
             for rule in feature["openingHours"]:
                 if rule.get("closed"):
+                    oh.set_closed(DAYS[rule["dayOfWeek"] - 1])
                     continue
                 # I've only seen from1 and from2, but I guess it could any length
                 for i in range(1, 3):

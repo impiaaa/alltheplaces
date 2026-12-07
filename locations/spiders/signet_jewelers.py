@@ -1,9 +1,9 @@
 import json
 import re
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from scrapy import Spider
-from scrapy.http import Request
+from scrapy.http import Request, Response
 
 from locations.dict_parser import DictParser
 from locations.hours import OpeningHours
@@ -119,20 +119,20 @@ class SignetJewelersSpider(Spider):
                     yield Request(url, callback=self.parse_cities)
 
     def parse_cities(self, response):
-        cities = response.xpath('//*[@class="viewstoreslist"]/a/@href').extract()
+        cities = response.xpath('//*[@class="viewstoreslist"]/a/@href').getall()
         for i in cities:
             yield Request(response.urljoin(i), callback=self.parse)
 
-    def parse(self, response):
-        script = " ".join(response.xpath('//*[@id="js-store-details"]/div/script/text()').extract())
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        script = " ".join(response.xpath('//*[@id="js-store-details"]/div/script/text()').getall())
 
         if re.search(r"(?s)storeInformation\s=\s(.*);", script) is not None:
             data = re.search(r"(?s)storeInformation\s=\s(.*);", script).group(1)
             data = json.loads(data.replace("y:", "y").replace("},", "}"))
             brand = re.search(r"www.(\w+)", response.url)[1]
             item = DictParser.parse(data)
-            item["ref"] = data.get("name")
-            item["name"] = data.get("displayName")
+            item["ref"] = item.pop("name")
+            item["branch"] = data.get("displayName")
             item["website"] = response.url
             item["brand"] = BRANDS[brand]["brand"]
             item["brand_wikidata"] = BRANDS[brand]["brand_wikidata"]

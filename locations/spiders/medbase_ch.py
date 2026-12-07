@@ -32,7 +32,7 @@ class MedbaseCHSpider(scrapy.Spider):
             yield feature
 
     def parse_address(self, tr, feature):
-        lines = tr.css("div.left").xpath("p/text()").extract()
+        lines = tr.css("div.left").xpath("p/text()").getall()
         lines = list(filter(None, [" ".join(x.split()) for x in lines]))
         feature["country"] = "CH"
         feature["street_address"] = lines[0]
@@ -68,7 +68,7 @@ class MedbaseCHSpider(scrapy.Spider):
                 for day in self.parse_days(m.group(1)):
                     for open_time, close_time in self.parse_hours(m.group(2)):
                         oh.add_range(day, open_time, close_time)
-        feature["opening_hours"] = oh.as_opening_hours()
+        feature["opening_hours"] = oh
 
     def parse_days(self, days):
         result = set()
@@ -94,5 +94,5 @@ class MedbaseCHSpider(scrapy.Spider):
         return result
 
     def parse_website(self, response, tr, feature):
-        if urls := tr.xpath("*/a/@href").extract():
+        if urls := tr.xpath("*/a/@href").getall():
             feature["website"] = response.urljoin(urls[0])

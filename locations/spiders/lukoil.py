@@ -55,6 +55,14 @@ PAYMENT_TYPES = {
     "UTA fuel card": FuelCards.UTA,
     "Vpay": PaymentMethods.V_PAY,
     "Карта AMEX": PaymentMethods.AMERICAN_EXPRESS,
+    # Russian language payment types
+    "Банковские карты": PaymentMethods.CARDS,  # Bank Cards,
+    "Безналичный расчет": PaymentMethods.CARDS,  # Cashless Non-cash payment methods
+    "Топливные карты ЛУКОЙЛ": FuelCards.LUKOIL,  # LUKOIL fuel card
+    "Оплата баллами ЛУКОЙЛ": FuelCards.LUKOIL_LOYALTY_PROGRAM,  # LUKOIL rewards card
+    "СБП": PaymentMethods.SBP,  # Fast payment system
+    "Бесконтактные платежи": PaymentMethods.CONTACTLESS,  # Contactless Payments
+    "Топливные карты DKV": FuelCards.DKV,  # DKV fuel card
     # TODO: find payment methods for the following
     '"Халва" cards': None,
     "Bancontact/mister cash": None,
@@ -74,8 +82,15 @@ SERVICES = {
     "Wi-Fi": Extras.WIFI,
     "air tower": Extras.COMPRESSED_AIR,
     "handicap accessible restroom": Extras.TOILETS_WHEELCHAIR,
-    "Oil Change": Extras.OIL_CHANGE,
+    "Oil Change": Extras.VEHICLE_OIL_CHANGE_SERVICES,
     "Vacuum": Extras.VACUUM_CLEANER,
+    # Russian language services
+    "Выдача наличных": Extras.ATM,  # Cash withdrawal
+    "Туалет": Extras.TOILETS,  # Restroom
+    "Подкачка шин": Extras.COMPRESSED_AIR,  # Air tower
+    "Автомойка": Extras.CAR_WASH,  # Car Wash
+    "Пылесос": Extras.VACUUM_CLEANER,  # Vacuum
+    "Туалет для маломобильных групп населения": Extras.TOILETS_WHEELCHAIR,  # Accessibility restroom
     # Values below are not mapped as they should exist as separate POIs,
     # or already mapped in other attributes, or not possible to map at all.
     "ASE": None,
@@ -140,6 +155,10 @@ class LukoilSpider(Spider):
     def parse(self, response: Response, **kwargs: Any) -> Iterable[Feature]:
         if data := response.json()[0]:
             poi = data.get("GasStation")
+            if self._is_dead_teboil_fi(poi):
+                self.logger.warning(f"Skipping dead Teboil FI ghost: {poi.get('GasStationId')}")
+                self.crawler.stats.inc_value("atp/lukoil/skipped/teboil_fi")
+                return
             item = DictParser.parse(poi)
             item["ref"] = poi.get("GasStationId")
             item["image"] = poi.get("StationPhotoUrl")
@@ -151,6 +170,20 @@ class LukoilSpider(Spider):
             self.parse_fuel_types(item, data)
             apply_category(Categories.FUEL_STATION, item)
             yield item
+
+    def _is_dead_teboil_fi(self, poi: dict) -> bool:
+        # Oy Teboil Ab ended FI fuel sales autumn 2025 (sanctions) and entered restructuring Jan 2026.
+        if not isinstance(poi, dict):
+            return False
+        company = ((poi.get("Company") or {}).get("Name") or "").lower()
+        if "teboil" not in company and "тебойл" not in company:
+            return False
+        address = (poi.get("Address") or "").lower()
+        if "россия" in address or "russia" in address:
+            return False
+        if "финляндия" in address or "finland" in address or "suomi" in address:
+            return True
+        return False
 
     def parse_brand(self, item: Feature, poi: dict) -> None:
         if company_name := poi.get("Company", {}).get("Name", ""):
@@ -168,7 +201,6 @@ class LukoilSpider(Spider):
                 apply_yes_no(tag, item, True)
             else:
                 pass
-                # self.crawler.stats.inc_value(f"atp/lukoil/{attribute_name}/failed/{attribute_entity.get('Name')}")
 
     def parse_hours(self, item: Feature, poi: dict) -> None:
         if poi.get("TwentyFourHour"):

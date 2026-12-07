@@ -2,19 +2,23 @@ import csv
 import gzip
 import json
 import math
+import zipfile
 from io import TextIOWrapper
 from itertools import groupby
-from typing import Iterable
+from typing import Any, Iterable
 
 import geonamescache
 from pyproj import Transformer
 
+from locations.lang_utils import katakana_to_hiragana
 from locations.searchable_points import get_searchable_points_path, open_searchable_points
 
 # Radius of the Earth in kilometers
 EARTH_RADIUS = 6378.1
 # Kilometers per mile
 MILES_TO_KILOMETERS = 1.60934
+# Kilometers per degree of latitude, derived from the Earth's radius
+KILOMETERS_PER_DEGREE_LATITUDE = EARTH_RADIUS * math.pi / 180
 
 
 def vincenty_distance(lat: float, lon: float, distance_km: float, bearing_deg: float) -> tuple[float, float]:
@@ -245,6 +249,74 @@ def postal_regions(country_code: str, min_population: int = 0, consolidate_citie
                     "latitude": row["lat"],
                     "longitude": row["lng"],
                 }
+    elif country_code == "JP":
+        # Japanese postal code data from 日本郵便 (Japan Post):
+        # https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
+        # The utf_ken_all.zip URL always serves the latest nationwide release and is
+        # refreshed monthly.
+        with (
+            zipfile.ZipFile(get_searchable_points_path("postcodes/japostcodes.zip")) as archive,
+            archive.open("utf_ken_all.csv") as points,
+        ):
+            # Columns: [jis_code, old_postcode, postcode, pref_kana, city_kana,
+            #  town_kana, pref, city, town, *flags]
+            #
+            # flags are '0'/'1' booleans except the last two:
+            #   one_town_multi_postcode   town area spans >=2 postcodes
+            #   per_subarea_addressing    addresses numbered per 小字
+            #   has_chome                 town area has 丁目
+            #   one_postcode_multi_town   one postcode covers >=2 town areas
+            #   update_status             0 unchanged / 1 changed / 2 retired
+            #   change_reason             0 none / 1 municipal reorg /
+            #                             2 address implementation / 3 land
+            #                             readjustment / 4 postal-area
+            #                             adjustment / 5 correction / 6 retired
+            #
+            # Example for postal_region "1000001":
+            # {
+            #   'postal_region': '1000001',
+            #   'jis_code': '13101',
+            #   'province:ja': '東京都',
+            #   'province:ja-Hira': 'トウキョウト',
+            #   'city:ja': '千代田区',
+            #   'city:ja-Hira': 'チヨダク',
+            #   'neighbourhood:ja': '千代田',
+            #   'neighbourhood:ja-Hira': 'チヨダ',
+            #   'flags': {
+            #     'one_town_multi_postcode': '0',
+            #     'per_subarea_addressing': '0',
+            #     'has_chome': '0',
+            #     'one_postcode_multi_town': '0',
+            #     'update_status': '0',
+            #     'change_reason': '0'
+            #   }
+            # }
+            for row in csv.reader(TextIOWrapper(points, encoding="utf-8")):
+                region = {
+                    "postal_region": row[2],
+                    "jis_code": row[0],
+                    "province:ja": row[6],
+                    "province:ja-Hira": katakana_to_hiragana(row[3]),
+                    "city:ja": row[7],
+                    "city:ja-Hira": katakana_to_hiragana(row[4]),
+                    "flags": {
+                        "one_town_multi_postcode": row[9],
+                        "per_subarea_addressing": row[10],
+                        "has_chome": row[11],
+                        "one_postcode_multi_town": row[12],
+                        "update_status": row[13],
+                        "change_reason": row[14],
+                    },
+                }
+                # if city columns has "以下に掲載がない場合" special marks, it means a whole-municipality catch-all postcode
+                if "以下に掲載がない場合" not in row[8]:
+                    if region["flags"]["per_subarea_addressing"] == "1":
+                        region["quarter:ja"] = row[8]
+                        region["quarter:ja-Hira"] = katakana_to_hiragana(row[5])
+                    else:
+                        region["neighbourhood:ja"] = row[8]
+                        region["neighbourhood:ja-Hira"] = katakana_to_hiragana(row[5])
+                yield region
     else:
         raise Exception("country code not supported: " + country_code)
 
@@ -507,7 +579,7 @@ def extract_geojson_point_geometry(geometry: dict) -> dict | None:  # noqa: C901
 
     # At this point, we either have validly typed Point geometry or a validly
     # typed Multi-Point geometry containing a single point.
-    new_geometry = {"type": "Point"}
+    new_geometry: dict[str, Any] = {"type": "Point"}
     if isinstance(geometry["coordinates"][0], list) or isinstance(geometry["coordinates"][0], tuple):
         # Multi-Point geometry with a single point confirmed. Convert to Point
         # geometry.
@@ -553,7 +625,7 @@ def convert_gj2008_to_rfc7946_point_geometry(geometry: dict) -> dict | None:  # 
         return None
     if len(geometry["coordinates"]) != 2:
         return None
-    if not (isinstance(geometry["coordinates"][0], float) or isinstance(geometry["coordinates"][1], int)) or not (
+    if not (isinstance(geometry["coordinates"][0], float) or isinstance(geometry["coordinates"][0], int)) or not (
         isinstance(geometry["coordinates"][1], float) or isinstance(geometry["coordinates"][1], int)
     ):
         return None
@@ -592,6 +664,17 @@ def convert_gj2008_to_rfc7946_point_geometry(geometry: dict) -> dict | None:  # 
         lon = geometry["coordinates"][0]
     if not (isinstance(lat, float) or isinstance(lat, int)) or not (isinstance(lon, float) or isinstance(lon, int)):
         return None
+    # Normalize near-integer results to ints to avoid floating point precision
+    # artifacts from reprojection libraries (e.g.  -35.00000000000001 -> -35).
+    if isinstance(lat, float):
+        lat_rounded = round(lat)
+        if abs(lat - lat_rounded) < 1e-9:
+            lat = int(lat_rounded)
+    if isinstance(lon, float):
+        lon_rounded = round(lon)
+        if abs(lon - lon_rounded) < 1e-9:
+            lon = int(lon_rounded)
+
     new_geometry = {
         "type": "Point",
         "coordinates": [lon, lat],

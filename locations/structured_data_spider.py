@@ -11,16 +11,16 @@ from locations.linked_data_parser import LinkedDataParser
 from locations.microdata_parser import MicrodataParser
 
 
-def extract_email(item: Feature | dict, sel: Selector) -> None:
-    for link in sel.xpath(".//a[contains(@href, 'mailto')]/@href").getall():
+def extract_email(item: Feature | dict, selector: Selector) -> None:
+    for link in selector.xpath(".//a[contains(@href, 'mailto')]/@href").getall():
         link = link.strip()
         if link.startswith("mailto:") and "@" in link:
             item["email"] = urlparse(link).path
             return
 
 
-def extract_phone(item: Feature | dict, sel: Selector) -> None:
-    for link in sel.xpath(".//a[contains(@href, 'tel')]/@href").getall():
+def extract_phone(item: Feature | dict, selector: Selector) -> None:
+    for link in selector.xpath(".//a[contains(@href, 'tel')]/@href").getall():
         link = link.strip()
         if link.startswith("tel:"):
             item["phone"] = urlparse(link).path
@@ -37,17 +37,18 @@ def clean_twitter(url: str) -> str | None:
         .replace("www.", "")
         .replace("twitter.com", "")
         .replace("twitter.co.uk", "")
+        .replace("x.com", "")
         .strip("@/")
         .split("?", 1)[0]
     )
 
 
-def extract_twitter(item: Feature | dict, sel: Selector) -> None:
-    if twitter := sel.xpath('//meta[@name="twitter:site"]/@content').get():
+def extract_twitter(item: Feature | dict, selector: Selector) -> None:
+    if twitter := selector.xpath('//meta[@name="twitter:site"]/@content').get():
         if twitter := clean_twitter(twitter):
             item["twitter"] = twitter
             return
-    for url in sel.xpath('.//a[contains(@href, "twitter.com")]/@href').getall():
+    for url in selector.xpath('.//a[contains(@href, "twitter.com") or contains(@href, "//x.com")]/@href').getall():
         if twitter := clean_twitter(url):
             item["twitter"] = twitter
             return
@@ -77,8 +78,8 @@ def clean_facebook(url: str) -> str | None:
         return clean_url.geturl()
 
 
-def extract_facebook(item: Feature | dict, sel: Selector) -> None:
-    for fb in sel.xpath(
+def extract_facebook(item: Feature | dict, selector: Selector) -> None:
+    for fb in selector.xpath(
         './/a[contains(@href, "facebook.com")]'
         '[not(contains(@href, " "))]'
         '[not(contains(@href, "events"))]'
@@ -90,7 +91,7 @@ def extract_facebook(item: Feature | dict, sel: Selector) -> None:
             item["facebook"] = url
             return
 
-    if fb := sel.xpath('.//div[@class="fb-customerchat"][@page_id]/@page_id').get():
+    if fb := selector.xpath('.//div[@class="fb-customerchat"][@page_id]/@page_id').get():
         item["facebook"] = f"https://www.facebook.com/profile.php?id={fb}"
         return
 
@@ -107,18 +108,18 @@ def clean_instagram(url: str) -> str | None:
     return clean_url.geturl()
 
 
-def extract_instagram(item: Feature | dict, response: Selector) -> None:
-    for instagram in response.xpath('.//a[contains(@href, "instagram.com")]/@href').getall():
+def extract_instagram(item: Feature | dict, selector: Selector) -> None:
+    for instagram in selector.xpath('.//a[contains(@href, "instagram.com")]/@href').getall():
         if url := clean_instagram(instagram):
             item["extras"]["contact:instagram"] = url
             return
 
 
-def extract_image(item: Feature | dict, response: Selector) -> None:
-    if image := response.xpath('//meta[@name="twitter:image"]/@content').get():
+def extract_image(item: Feature | dict, selector: Selector) -> None:
+    if image := selector.xpath('//meta[@name="twitter:image"]/@content').get():
         item["image"] = image.strip()
         return
-    if image := response.xpath('//meta[@name="og:image"]/@content').get():
+    if image := selector.xpath('//meta[@name="og:image"]/@content').get():
         item["image"] = image.strip()
 
 
@@ -143,6 +144,7 @@ class StructuredDataSpider(Spider):
     - search_for_image
     - search_for_amenity_features
     - search_for_payment_accepted
+    - name_is_branch (move the name found in the structured data to `branch`)
 
     By default the spider only looks for certain `wanted_types`.
     You can change this behaviour by specifying this as a list of your desired types.
@@ -157,7 +159,7 @@ class StructuredDataSpider(Spider):
 
     dataset_attributes = {"source": "structured_data"}
 
-    wanted_types = [
+    wanted_types: list[str | list[str]] = [
         "LocalBusiness",
         "ConvenienceStore",
         "Store",
@@ -229,6 +231,7 @@ class StructuredDataSpider(Spider):
         "VeterinaryCare",
     ]
     convert_microdata = True
+    name_is_branch = False
     search_for_email = True
     search_for_phone = True
     search_for_twitter = True
@@ -247,10 +250,10 @@ class StructuredDataSpider(Spider):
             else:
                 self.wanted_types[i] = LinkedDataParser.clean_type(wanted)
 
-    def parse(self, response: Response, **kwargs):
+    def parse(self, response: TextResponse, **kwargs):
         yield from self.parse_sd(response)
 
-    def parse_sd(self, response: TextResponse):  # noqa: C901
+    def parse_sd(self, response: TextResponse, **kwargs):  # noqa: C901
         selector = response.selector
         if self.convert_microdata:
             MicrodataParser.convert_to_json_ld(response)
@@ -259,6 +262,9 @@ class StructuredDataSpider(Spider):
 
             item = LinkedDataParser.parse_ld(ld_item, time_format=self.time_format)
             url = get_url(response)
+
+            if self.name_is_branch:
+                item["branch"] = item.pop("name", None)
 
             if item["ref"] is None:
                 item["ref"] = self.get_ref(url, response)
@@ -322,15 +328,16 @@ class StructuredDataSpider(Spider):
                 elif wanted_types in types:
                     yield ld_obj
 
-    def extract_amenity_features(self, item: Feature | dict, response: Response, ld_item: dict) -> None:
+    def extract_amenity_features(self, item: Feature | dict, selector: Selector, ld_item: dict) -> None:
         if "amenityFeature" in ld_item and len(ld_item["amenityFeature"]) > 0:
             self.logger.info(
                 "Found amenityFeature data, implement `extract_amenity_features` or set `search_for_amenity_features` to suppress this message"
             )
             self.logger.debug(ld_item["amenityFeature"])
-            self.crawler.stats.inc_value("atp/structured_data/unmapped/amenity_features")
+            if self.crawler.stats:
+                self.crawler.stats.inc_value("atp/structured_data/unmapped/amenity_features")
 
-    def extract_payment_accepted(self, item: Feature | dict, response: Response, ld_item: dict) -> None:
+    def extract_payment_accepted(self, item: Feature | dict, selector: Selector, ld_item: dict) -> None:
         """
         https://schema.org/paymentAccepted
         """
@@ -356,9 +363,10 @@ class StructuredDataSpider(Spider):
                     "Found paymentAccepted data that could not be mapped, implement `extract_payment_accepted` or set `search_for_payment_accepted` to suppress this message"
                 )
                 self.logger.debug(payment)
-                self.crawler.stats.inc_value("atp/structured_data/unmapped/payment_accepted/{}".format(payment))
+                if self.crawler.stats:
+                    self.crawler.stats.inc_value("atp/structured_data/unmapped/payment_accepted/{}".format(payment))
 
-    def get_ref(self, url: str, response: Response) -> str:
+    def get_ref(self, url: str, response: TextResponse) -> str:
         if hasattr(self, "rules"):  # Attempt to pull a match from CrawlSpider.rules
             for rule in getattr(self, "rules"):
                 for allow in rule.link_extractor.allow_res:
@@ -373,9 +381,9 @@ class StructuredDataSpider(Spider):
                         return match.group(1)
         return url
 
-    def pre_process_data(self, ld_data: dict, **kwargs):
+    def pre_process_data(self, ld_data: dict, **kwargs) -> None:
         """Override with any pre-processing on the item."""
 
-    def post_process_item(self, item: Feature, response: Response, ld_data: dict, **kwargs):
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
         """Override with any post-processing on the item."""
         yield item

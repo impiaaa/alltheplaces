@@ -1,20 +1,26 @@
+from __future__ import annotations
+
 from typing import Any, AsyncIterator, Iterable
 
-from scrapy import FormRequest, Spider
+from scrapy import Spider
 from scrapy.http import TextResponse
+from scrapy.http.request.form import FormRequest
 
 from locations.hours import DAYS, OpeningHours
 from locations.items import Feature
 
-# A less common wordpress based storefinder, characterised by
-# - POST of search params to "action": "get_stores",
-# - Two letter variables in the results, like "na"
-#
-# To use, specify `domain` and `lat`, `lon` as the start point.
-# TODO: Rename this spider when we identify the storelocator
-
 
 class WordpressHeronFoodsSpider(Spider):
+    """
+    A less common wordpress based storefinder, characterised by:
+    - POST of search params to "action": "get_stores"
+    - Two letter variables in the results, e.g. "na"
+
+    To use, specify `domain` and `lat`, `lon` as the start point.
+
+    TODO: Rename this spider when we identify the storelocator.
+    """
+
     domain: str
     radius: int = 600
     lat: float
@@ -58,7 +64,8 @@ class WordpressHeronFoodsSpider(Spider):
                 item["opening_hours"] = self.pares_opening_hours(store)
             except:
                 self.logger.error("Error parsing opening hours")
-                self.crawler.stats.inc_value("{}/opening_hours/parse_error".format(self.name))
+                if self.crawler.stats:
+                    self.crawler.stats.inc_value("{}/opening_hours/parse_error".format(self.name))
 
             yield from self.post_process_item(item, response, store)
 

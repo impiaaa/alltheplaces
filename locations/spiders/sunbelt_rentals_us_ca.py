@@ -1,7 +1,7 @@
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from scrapy import Spider
-from scrapy.http import Request
+from scrapy.http import Request, Response
 
 from locations.categories import Categories, apply_category
 from locations.dict_parser import DictParser
@@ -10,10 +10,7 @@ from locations.hours import OpeningHours
 
 class SunbeltRentalsUSCASpider(Spider):
     name = "sunbelt_rentals_us_ca"
-    item_attributes = {
-        "brand": "Sunbelt Rentals",
-        "brand_wikidata": "Q102396721",
-    }
+    item_attributes = {"brand": "Sunbelt Rentals", "brand_wikidata": "Q102396721"}
     allowed_domains = ["sunbeltrentals.com"]
 
     async def start(self) -> AsyncIterator[Request]:
@@ -24,8 +21,6 @@ class SunbeltRentalsUSCASpider(Spider):
                 "Client_secret": "6yNzPOIbav3xJ0XMFRI9cCKjEmqcKXiPVPhQS7eo",
                 "Companyid": 0,
             },
-            method="GET",
-            callback=self.parse,
         )
 
     def parse_hours(self, hours):
@@ -48,17 +43,16 @@ class SunbeltRentalsUSCASpider(Spider):
                 close = o[1]
                 opening_hours.add_range(day=day, open_time=open, close_time=close, time_format="%I:%M %p")
 
-        return opening_hours.as_opening_hours()
+        return opening_hours
 
-    def parse(self, response):
+    def parse(self, response: Response, **kwargs: Any) -> Any:
         for store in response.json()["data"]["pcList"]:
             item = DictParser.parse(store)
+            item["name"] = None
             item["street_address"] = item.pop("street", None)
             item["ref"] = store["pc"]
 
-            hours = self.parse_hours(store["operatingHours"])
-            if hours:
-                item["opening_hours"] = hours
+            item["opening_hours"] = self.parse_hours(store["operatingHours"])
 
-            apply_category(Categories.SHOP_TOOL_HIRE, item)
+            apply_category(Categories.SHOP_PLANT_HIRE, item)
             yield item

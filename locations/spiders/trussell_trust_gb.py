@@ -1,16 +1,20 @@
+import json
 import re
 from typing import Any, AsyncIterator
 
+import chompjs
 from scrapy import Spider
 from scrapy.http import Request, Response
 
+from locations.categories import Categories, apply_category
+from locations.hours import OpeningHours
 from locations.items import Feature
+from locations.pipelines.address_clean_up import merge_address_lines
 
 
 class TrussellTrustGBSpider(Spider):
     name = "trussell_trust_gb"
-    item_attributes = {"operator_wikidata": "Q15621299"}
-    start_urls = ["https://www.trussell.org.uk/emergency-food/i-have-a-food-voucher/choose-a-foodbank?lat=&lng=&page=1"]
+    item_attributes = {"operator": "The Trussell Trust", "operator_wikidata": "Q15621299"}
 
     def make_request(self, page: int) -> Request:
         return Request(
@@ -23,30 +27,46 @@ class TrussellTrustGBSpider(Spider):
     async def start(self) -> AsyncIterator[Request]:
         yield self.make_request(1)
 
-    def parse(self, response: Response, **kwargs: Any) -> Any:
-        if data := response.xpath('//script[contains(text(),"markers")]/text()').get():
-            raw_data = data.replace("\\", "").replace("groupT itle", "groupTitle").replace("p ostcode", "postcode")
-            pattern = re.compile(
-                r"\"groupTitle\":\"([^\"]+)\".*?\"domain\":\"([^\"]+)\".*?\"title\":\"([^\"]+)\".*?\"address01\":\"([^\"]+)\".*?\"address02\":\"?(null|[^\"]+)\"?.*?\"county\":\"?(null|[^\"]+)\"?.*?\"town\":\"?(null|[^\"]+)\"?.*?\"postcode\":\"(null|[^\"]+)\".*?\"email\":\"([^\"]+)\".*?\"telephone\":\"([^\"]+)\".*?\"uuid\":\"([^\"]+)\".*?\"coordinates\":\[\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\s*\]"
-            )
-            for food_bank in re.findall(pattern, raw_data):
-                item = Feature()
-                item["name"] = food_bank[0]
-                item["website"] = "https://" + food_bank[1]
-                item["branch"] = food_bank[2]
-                item["postcode"] = food_bank[7]
-                item["email"] = food_bank[8]
-                item["phone"] = food_bank[9]
-                item["ref"] = food_bank[10]
-                item["lat"] = food_bank[-1]
-                item["lon"] = food_bank[-2]
-                item["street"] = food_bank[3]
-                if food_bank[5] != "null":
-                    item["state"] = food_bank[5]
-                if food_bank[6] != "null":
-                    item["city"] = food_bank[6]
-                if food_bank[4] != "null":
-                    item["street_address"] = ",".join([food_bank[3], food_bank[4]])
-                yield item
-            next_page = kwargs["page"] + 1
-            yield self.make_request(next_page)
+    def parse(self, response: Response, page: int, **kwargs: Any) -> Any:
+        stream = ""
+        for script in response.xpath("//script[starts-with(text(), 'self.__next_f.push')]/text()").getall():
+            chunk = chompjs.parse_js_object(script)
+            if len(chunk) > 1 and isinstance(chunk[1], str):
+                stream += chunk[1]
+        if '"markers":' not in stream:
+            return
+
+        markers, _ = json.JSONDecoder().raw_decode(stream.split('"markers":', 1)[1])
+        for marker in markers:
+            info = marker["infoContent"]
+            if isinstance(info, str):
+                # Lazily loaded markers point to a separate "<id>:" line of the stream
+                definition = re.search(r"(?:^|\n){}:".format(re.escape(info.removeprefix("$L"))), stream)
+                info, _ = json.JSONDecoder().raw_decode(stream[definition.end() :])
+            info = {k: v for k, v in info[3].items() if v != "$undefined"}
+
+            item = Feature()
+            item["ref"] = marker["key"]
+            item["branch"] = marker["title"]
+            item["name"] = info.get("description", "").removeprefix("Part of ") or None
+            item["lat"] = marker["location"]["lat"]
+            item["lon"] = marker["location"]["lng"]
+            item["phone"] = info.get("phoneNumber")
+            item["email"] = info.get("emailAddress")
+            if item["email"] and item["email"].endswith(".foodbank.org.uk"):
+                item["website"] = "https://{}/".format(item["email"].split("@")[1])
+            address = info.get("address") or {}
+            item["street_address"] = merge_address_lines([address.get("line1"), address.get("line2")])
+            item["city"] = address.get("city")
+            item["postcode"] = address.get("postCode")
+
+            item["opening_hours"] = OpeningHours()
+            for day in info.get("collectionTimes") or []:
+                for times in day["openingHours"]:
+                    if times["open"] and times["close"]:
+                        item["opening_hours"].add_range(day["day"], times["open"], times["close"], "%I:%M %p")
+
+            apply_category(Categories.SOCIAL_FACILITY, item)
+            yield item
+
+        yield self.make_request(page + 1)

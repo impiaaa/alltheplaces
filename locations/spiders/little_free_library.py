@@ -34,7 +34,7 @@ class LittleFreeLibrarySpider(Spider):
                 "state": library.get("State_Province_Region__c"),
                 "postcode": library.get("Postal_Zip_Code__c"),
                 "country": library.get("Country__c"),
-                "image": library.get("primary_image"),
+                "website": f"https://map.littlefreelibrary.org/{library.get('Official_Charter_Number__c')}",
                 # These fields could potentially be considered
                 # personal/private information and don't add much value
                 # to ATP. It's easier to ignore these fields.
@@ -42,13 +42,11 @@ class LittleFreeLibrarySpider(Spider):
                 # "phone": library.get("Primary_Steward_s_Phone__c"),
                 # "email": library.get("Primary_Steward_s_Email__c"),
             }
-            if library.get("Library_Name__c"):
-                properties["name"] = library.get("Library_Name__c")
-            elif library.get("List_As_Name__c"):
-                properties["name"] = library.get("List_As_Name__c")
-            else:
-                properties["name"] = library.get("Name")
+            if images := library.get("image_urls"):
+                properties["image"] = images[0]
+
             apply_category(Categories.PUBLIC_BOOKCASE, properties)
+
             yield Feature(**properties)
 
         if "&page=" not in response.url:

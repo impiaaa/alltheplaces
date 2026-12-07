@@ -34,7 +34,6 @@ class BciCLSpider(Spider):
             item["phone"] = location.get("Teléfono")
             item["email"] = location.get("Correo")
             item["opening_hours"] = OpeningHours()
-            item["country"] = "CL"
             for day in DAYS_ES:
                 hours = location.get(f"Horario Funcionamiento {day}")
                 if hours in [None, ["Cerrado"]]:
@@ -48,7 +47,7 @@ class BciCLSpider(Spider):
             elif location.get("type") == "centros-empresarios":
                 apply_category(Categories.OFFICE_COMPANY, item)
             elif location.get("type") == "centros-nace":
-                apply_category({"office": "coworking"}, item)
+                apply_category(Categories.OFFICE_COWORKING, item)
             yield item
 
         if page < response.json()["meta"]["total_pages"]:

@@ -1,38 +1,31 @@
-from typing import AsyncIterator
+from typing import Any
 
-from scrapy import Spider
-from scrapy.http import JsonRequest
+from scrapy.http import Response
+from scrapy.spiders import SitemapSpider
 
 from locations.categories import Categories, apply_category
-from locations.dict_parser import DictParser
-from locations.hours import OpeningHours
+from locations.items import Feature
+from locations.structured_data_spider import StructuredDataSpider
+
+REMA_1000 = {"brand": "Rema 1000", "brand_wikidata": "Q28459"}
 
 
-class Rema1000NOSpider(Spider):
+class Rema1000NOSpider(SitemapSpider, StructuredDataSpider):
     name = "rema_1000_no"
-    item_attributes = {"brand": "Rema 1000", "brand_wikidata": "Q28459"}
     allowed_domains = ["www.rema.no"]
-    start_urls = ["https://www.rema.no/wp-json/rema-stores/v1/get-stores-data"]
+    sitemap_urls = ["https://www.rema.no/sitemap.xml"]
+    sitemap_rules = [(r"/butikker/[^/]+/[^/]+/(?:rema-1000|innom)-[^/]+/$", "parse_sd")]
+    wanted_types = ["GroceryStore"]
+    drop_attributes = {"facebook", "image"}
 
-    async def start(self) -> AsyncIterator[JsonRequest]:
-        for url in self.start_urls:
-            yield JsonRequest(url)
+    def post_process_item(self, item: Feature, response: Response, ld_data: dict, **kwargs: Any) -> Any:
+        if item["name"].startswith("REMA 1000 "):
+            item["branch"] = item.pop("name").removeprefix("REMA 1000 ")
+            item.update(REMA_1000)
+        elif item["name"].startswith("Innom "):
+            item["branch"] = item.pop("name").removeprefix("Innom ")
+            item["name"] = "Innom"
 
-    def parse(self, response):
-        for location in response.json()["stores"]:
-            item = DictParser.parse(location)
-            item.pop("website", None)
-            item["street_address"] = location.get("visitAddress")
-            item["city"] = location.get("visitPlaceName")
-            item["postcode"] = location.get("visitPostCode")
-            item["state"] = location.get("countyName")
+        apply_category(Categories.SHOP_SUPERMARKET, item)
 
-            hours_string = ""
-            for day_name, day_hours in location.get("openingHours", {}).items():
-                hours_string = "{} {}: {}".format(hours_string, day_name, day_hours)
-            item["opening_hours"] = OpeningHours()
-            item["opening_hours"].add_ranges_from_string(hours_string)
-
-            apply_category(Categories.SHOP_SUPERMARKET, item)
-
-            yield item
+        yield item

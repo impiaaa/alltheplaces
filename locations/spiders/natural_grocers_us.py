@@ -8,7 +8,6 @@ from locations.hours import OpeningHours, day_range, sanitise_day
 from locations.items import Feature
 
 
-# Paging links are added by js, so this can't currently be a CrawlSpider
 class NaturalGrocersUSSpider(Spider):
     name = "natural_grocers_us"
     item_attributes = {"brand": "Natural Grocers", "brand_wikidata": "Q17146520"}
@@ -58,4 +57,4 @@ class NaturalGrocersUSSpider(Spider):
             for day in days:
                 o.add_range(day, *hours.split("-"), "%I:%M %p")
 
-        return o.as_opening_hours()
+        return o

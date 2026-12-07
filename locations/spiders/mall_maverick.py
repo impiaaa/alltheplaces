@@ -21,13 +21,11 @@ SOCIAL_MEDIA_MAP = {
     "youtube": SocialMedia.YOUTUBE,
 }
 
-# stores could be obtained from https://api.mallmaverick.com/properties/{ref}/stores
-# However coords is relative to a none north facing svg
-
 
 class MallMaverickSpider(Spider):
     name = "mall_maverick"
     start_urls = ["https://api.mallmaverick.com/properties/"]
+    custom_settings = {"DOWNLOAD_TIMEOUT": 60}
 
     def parse(self, response: Response, **kwargs: Any) -> Any:
         for location in response.json():

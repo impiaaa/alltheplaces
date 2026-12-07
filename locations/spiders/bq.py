@@ -8,7 +8,7 @@ from locations.pipelines.address_clean_up import clean_address
 class BqSpider(scrapy.Spider):
     name = "bq"
     item_attributes = {"brand": "B&Q", "brand_wikidata": "Q707602"}
-    allowed_domains = ["www.diy.com"]
+    allowed_domains = ["www.diy.com", "kingfisher.com"]
     # To get a new atmosphere_app_id key, check Network calls within https://www.diy.com/find-a-store/ (call to api.kingfisher.com)
     custom_settings = {
         "DEFAULT_REQUEST_HEADERS": {"Authorization": "Atmosphere atmosphere_app_id=kingfisher-7c4QgmLEROp4PUh0oUebbI94"}
@@ -38,6 +38,6 @@ class BqSpider(scrapy.Spider):
                 if not rule.get("opens"):
                     continue
                 oh.add_range(rule["dayOfWeek"], rule["opens"][:5], rule["closes"][:5])
-            item["opening_hours"] = oh.as_opening_hours()
+            item["opening_hours"] = oh
 
             yield item

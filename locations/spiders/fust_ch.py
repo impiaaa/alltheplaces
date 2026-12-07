@@ -16,6 +16,7 @@ class FustCHSpider(JSONBlobSpider):
         "brand_wikidata": "Q1227164",
         "country": "CH",
     }
+    requires_proxy = "CH"  # DataDome blocks the CI data-centre IP; retesting after prior 520s in #17970
     start_urls = ["https://www.fust.ch/store-finder"]
 
     def extract_json(self, response: Response) -> list[dict]:
@@ -31,7 +32,6 @@ class FustCHSpider(JSONBlobSpider):
     def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
         item["street_address"] = merge_address_lines([feature.get("line1"), feature.get("line2")])
         item["branch"] = item.pop("name").replace("-", " ").title().removesuffix(" Center")
-        item["website"] = response.urljoin(feature["url"].split("?")[0].replace("/store/", "/store-finder/"))
         item["opening_hours"] = OpeningHours()
         for rule in feature.get("openingHours", {}).get("weekDayOpeningList", []):
             if day := sanitise_day(rule["weekDay"].replace(".", ""), DAYS_DE):

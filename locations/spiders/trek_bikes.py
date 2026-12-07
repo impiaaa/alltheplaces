@@ -26,7 +26,7 @@ class TrekBikesSpider(scrapy.Spider):
         opening_hours = OpeningHours()
         hours_table = response.xpath('//table[@qaid="store-hours"]')
         for row in hours_table.xpath(".//tr"):
-            s = row.xpath(".//text()").extract()
+            s = row.xpath(".//text()").getall()
             day, *intervals = (x.strip() for x in s if x.strip())
             for interval in intervals:
                 if interval == "Closed":
@@ -51,7 +51,7 @@ class TrekBikesSpider(scrapy.Spider):
             "city": data["storeaddresstown"],
             "postcode": data["storeaddresspostalCode"],
             "country": data["storeaddresscountryname"],
-            "opening_hours": opening_hours.as_opening_hours(),
+            "opening_hours": opening_hours,
             "website": response.xpath('//*[contains(.,"Retailer website")]/@href').get(response.url),
             "phone": phone,
         }

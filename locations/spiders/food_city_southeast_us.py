@@ -44,15 +44,11 @@ class FoodCitySoutheastUSSpider(Spider):
             item["state"] = store_listing.xpath(f"..//input[@id='State{ref}']/@value").get()
             item["postcode"] = store_listing.xpath(f"..//input[@id='Zip{ref}']/@value").get()
 
-            item["phone"] = (
-                store_listing.xpath(".//div[@class='location']//a[@class='tel']/@href").get().removeprefix("tel:")
-            )
+            item["phone"] = store_listing.xpath(".//div[@class='location']//a[@class='tel']/@href").get()
             for location_hours in store_listing.xpath(".//*[@class='hours']"):
                 h2 = location_hours.xpath("./h2/text()").get()
                 if h2 == "Store Hours":
-                    item["opening_hours"] = self.parse_opening_hours(
-                        location_hours.xpath("./p/text()").getall()
-                    ).as_opening_hours()
+                    item["opening_hours"] = self.parse_opening_hours(location_hours.xpath("./p/text()").getall())
                 if h2 == "Pharmacy Hours":
                     item["extras"]["opening_hours:pharmacy"] = self.parse_opening_hours(
                         location_hours.xpath("./p/text()").getall()

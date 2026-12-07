@@ -1,49 +1,50 @@
-from typing import Iterable
+import re
+from typing import Any
 
-from scrapy import Request
 from scrapy.http import Response
 from scrapy.spiders import SitemapSpider
-from scrapy.spiders.sitemap import iterloc, logger
-from scrapy.utils.sitemap import Sitemap, sitemap_urls_from_robots
 
+from locations.hours import OpeningHours
+from locations.items import Feature
 from locations.spiders.kfc_us import KFC_SHARED_ATTRIBUTES
-from locations.structured_data_spider import StructuredDataSpider
 
 
-class KfcPHSpider(SitemapSpider, StructuredDataSpider):
+class KfcPHSpider(SitemapSpider):
     name = "kfc_ph"
     item_attributes = KFC_SHARED_ATTRIBUTES
-    allowed_domains = ["stores.kfc.com.ph"]
-    sitemap_urls = ["https://stores.kfc.com.ph/robots.txt"]
-    sitemap_rules = [(r"-fast-food-restaurant-.+-\d+\/Map$", "parse_sd")]
-    wanted_types = ["Restaurant"]
-    time_format = "%I:%M %p"
+    allowed_domains = ["www.kfc.com.ph"]
+    sitemap_urls = ["https://www.kfc.com.ph/sitemap.xml"]
+    sitemap_rules = [("/stores/", "parse")]
 
-    def _parse_sitemap(self, response: Response) -> Iterable[Request]:
-        if response.url.endswith("/robots.txt"):
-            for url in sitemap_urls_from_robots(response.text, base_url=response.url):
-                if url.endswith("locations.xml"):
-                    yield Request(url, callback=self._parse_sitemap)
-        else:
-            body = self._get_sitemap_body(response)
-            if body is None:
-                logger.warning(
-                    "Ignoring invalid sitemap: %(response)s",
-                    {"response": response},
-                    extra={"spider": self},
-                )
-                return
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        item = Feature()
+        item["branch"] = response.xpath("//h1/text()").get().removeprefix("KFC ")
+        item["addr_full"] = (
+            response.xpath("//p[normalize-space()='Address']/following-sibling::p[1]//text()").get().strip()
+        )
+        item["phone"] = response.xpath('//*[contains(@href,"tel:")]//text()').get()
+        item["ref"] = item["website"] = response.url
+        if lat_lon := re.search(
+            r"\\\"latitude\\\":(\d+\.\d+),\\\"longitude\\\":(\d+\.\d+)",
+            response.xpath('//*[contains(text(), "coordinates")]/text()').get(),
+        ):
+            item["lat"], item["lon"] = lat_lon.groups()
+        try:
+            oh = OpeningHours()
+            for day_time in response.xpath('//*[@class="md:hidden flex flex-col"]/div'):
+                day = day_time.xpath("./div[1]//text()").get()
+                time = day_time.xpath("./div[2]//text()").get()
+                if time in ["Closed All Day"]:
+                    continue
+                if time == "Open All Day":
+                    oh.add_range(day=day, open_time="00:00", close_time="23:59")
+                else:
+                    open_time, close_time = time.split("-")
+                    oh.add_range(
+                        day=day, open_time=open_time.strip(), close_time=close_time.strip(), time_format="%I:%M%p"
+                    )
+                item["opening_hours"] = oh
+        except:
+            pass
 
-            s = Sitemap(body)
-            it = self.sitemap_filter(s)
-
-            if s.type == "sitemapindex":
-                for loc in iterloc(it, self.sitemap_alternate_links):
-                    if any(x.search(loc) for x in self._follow):
-                        yield Request(loc, callback=self._parse_sitemap)
-            elif s.type == "urlset":
-                for loc in iterloc(it, self.sitemap_alternate_links):
-                    for r, c in self._cbs:
-                        if r.search(loc):
-                            yield Request(loc, callback=c)
-                            break
+        yield item

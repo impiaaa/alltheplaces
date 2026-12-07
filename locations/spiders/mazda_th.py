@@ -28,12 +28,7 @@ class MazdaTHSpider(JSONBlobSpider):
         )
         yield Request(url=f"https://www.mazda.co.th/_next/data/{next_build_manifest_url}/th/dealer.json")
 
-    def pre_process_data(self, feature: dict) -> None:
-        feature.update(feature.pop("detail"))
-
     def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
-        item["branch"] = item.pop("name", None)
-
         if feature["ServiceTypeID"] and len(feature["ServiceTypeID"]) > 0:
             service_item = item.deepcopy()
             service_item["ref"] = service_item["ref"] + "_Service"
@@ -55,7 +50,10 @@ class MazdaTHSpider(JSONBlobSpider):
         item["phone"] = feature.get("TelephoneSales")
         item["opening_hours"] = OpeningHours()
         hours_text = (
-            feature["SalesBusinessHours"].removeprefix("เปิด ").replace("เปิดทุกวัน", "วันจันทร์-วันอาทิตย์").replace(",", "")
+            feature["SalesBusinessHours"]
+            .removeprefix("เปิด ")
+            .replace("เปิดทุกวัน", "วันจันทร์-วันอาทิตย์")
+            .replace(",", "")
         )
         if hours_text.startswith("0"):
             hours_text = "วันจันทร์-วันอาทิตย์: " + hours_text
