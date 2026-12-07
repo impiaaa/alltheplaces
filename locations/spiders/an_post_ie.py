@@ -18,6 +18,7 @@ class AnPostIESpider(Spider):
     cats = {
         "Parcel Locker": Categories.PARCEL_LOCKER,
         "Post Office": Categories.POST_OFFICE,
+        "POSTBOX": Categories.POST_BOX,
     }
 
     def parse(self, response):
@@ -46,7 +47,6 @@ class AnPostIESpider(Spider):
                 ]
             )
             item["postcode"] = location["EirCode"]
-            item["country"] = "IE"
             item["website"] = urljoin("https://www.anpost.com/Store-Locator/", location["NameURL"])
             item["extras"]["collection_times"] = location["LastTimeOfPosting"]
 
@@ -56,6 +56,8 @@ class AnPostIESpider(Spider):
             elif location["Type"].upper() == "POSTPOINT":
                 apply_category(Categories.GENERIC_POI, item)
                 item["extras"]["post_office"] = "post_partner"
+                item["extras"]["post_office:brand"] = self.AN_POST["brand"]
+                item["extras"]["post_office:brand:wikidata"] = self.AN_POST["brand_wikidata"]
             else:
                 item["extras"]["type"] = location["Type"]
                 self.logger.error("Unexpected type: {}".format(location["Type"]))

@@ -1,19 +1,22 @@
 from typing import Any, AsyncIterator
 
-from scrapy import FormRequest, Spider
+from scrapy import FormRequest
 from scrapy.http import Response
 
 from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 from locations.items import Feature
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
+from locations.user_agents import BROWSER_DEFAULT
 
 
-class TatraBankaSKSpider(Spider):
+class TatraBankaSKSpider(PlaywrightSpider):
     name = "tatra_banka_sk"
     item_attributes = {"brand": "Tatra banka", "brand_wikidata": "Q1718069"}
     requires_proxy = True
-    custom_settings = {"ROBOTSTXT_OBEY": False}
+    custom_settings = DEFAULT_PLAYWRIGHT_SETTINGS | {"ROBOTSTXT_OBEY": False}
 
     async def start(self) -> AsyncIterator[Any]:
         yield FormRequest(
@@ -34,10 +37,7 @@ class TatraBankaSKSpider(Spider):
                 "branchesWithCashRegister": "false",
             },
             headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                ),
+                "User-Agent": BROWSER_DEFAULT,
                 "Referer": "https://www.tatrabanka.sk/sk/o-banke/pobocky-bankomaty/",
                 "Accept-Language": "sk-SK",
                 "X-Requested-With": "XMLHttpRequest",
@@ -81,9 +81,9 @@ class TatraBankaSKSpider(Spider):
         item["lon"] = location.get("positionE")
         item["city"] = location.get("city", {}).get("name")
         item.pop("website", None)
-
-        if branch := item.pop("name", None):
-            item["branch"] = branch
+        item.pop("name", None)
+        item["phone"] = None
+        item["email"] = None
 
         return item
 
