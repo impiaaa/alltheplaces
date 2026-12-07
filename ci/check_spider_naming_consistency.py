@@ -20,6 +20,7 @@ COUNTRYCODE_COMPONENTS = {
     "BE",
     "BG",
     "BH",
+    "BN",
     "BO",
     "BR",
     "BS",
