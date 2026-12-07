@@ -109,10 +109,10 @@ class ChargepointSpider(Spider):
     async def start(self):
         yield self.make_map_data_request(
             {
-                "sw_lon": -122.20266475,
-                "sw_lat": 36.89302569,
-                "ne_lon": -121.20838296,
-                "ne_lat": 37.48473243,
+                "sw_lon": -180.0,
+                "sw_lat": -90.0,
+                "ne_lon": 180.0,
+                "ne_lat": 90.0,
             }
         )
 
