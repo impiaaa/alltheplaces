@@ -107,6 +107,7 @@ ITEM_PIPELINES = {
     "locations.pipelines.apply_spider_name.ApplySpiderNamePipeline": 350,
     "locations.pipelines.clean_strings.CleanStringsPipeline": 354,
     "locations.pipelines.country_code_clean_up.CountryCodeCleanUpPipeline": 355,
+    "locations.pipelines.country_code_fr_pipeline.CountryCodeFRPipeline": 356,
     "locations.pipelines.state_clean_up.StateCodeCleanUpPipeline": 356,
     "locations.pipelines.address_clean_up.AddressCleanUpPipeline": 357,
     "locations.pipelines.phone_clean_up.PhoneCleanUpPipeline": 360,
@@ -123,6 +124,7 @@ ITEM_PIPELINES = {
     "locations.pipelines.count_brands.CountBrandsPipeline": 810,
     "locations.pipelines.count_operators.CountOperatorsPipeline": 820,
     "locations.pipelines.count_located_in.CountLocatedInPipeline": 830,
+    "locations.pipelines.tag_duplicator.TagDuplicatorPipeline": 900,
 }
 
 LOG_FORMATTER = "locations.logformatter.DebugDuplicateLogFormatter"

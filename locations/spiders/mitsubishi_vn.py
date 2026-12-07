@@ -2,18 +2,8 @@ from copy import deepcopy
 from datetime import datetime
 
 from locations.categories import Categories, Extras, apply_category, apply_yes_no
-from locations.hours import OpeningHours
+from locations.hours import DAYS_VN, OpeningHours
 from locations.json_blob_spider import JSONBlobSpider
-
-DAYS_VN = {
-    "Thứ 2": "Mo",
-    "Thứ 3": "Tu",
-    "Thứ 4": "We",
-    "Thứ 5": "Th",
-    "Thứ 6": "Fr",
-    "Thứ 7": "Sa",
-    "Chủ nhật": "Su",
-}
 
 
 class MitsubishiVNSpider(JSONBlobSpider):
@@ -27,7 +17,8 @@ class MitsubishiVNSpider(JSONBlobSpider):
 
     def pre_process_data(self, feature):
         feature.update(feature.pop("acf"))
-        feature.update(feature.pop("dealer_location"))
+        if feature.get("dealer_location"):
+            feature.update(feature.pop("dealer_location", ""))
 
     def parse_hours(self, working_items):
         oh = OpeningHours()
@@ -77,9 +68,7 @@ class MitsubishiVNSpider(JSONBlobSpider):
             sales_item["phone"] = "; ".join(filter(None, phone_sales)) or phone
             sales_item["opening_hours"] = self.parse_hours(service_hours.get("Bán hàng", []))
             apply_category(Categories.SHOP_CAR, sales_item)
-            apply_yes_no(Extras.CAR_REPAIR, sales_item, SERVICE_AND_PARTS in services)
-            apply_yes_no(Extras.CAR_PARTS, sales_item, SERVICE_AND_PARTS in services)
-            apply_yes_no(Extras.USED_CAR_SALES, sales_item, USED_CAR_SALES in services)
+            apply_yes_no(Extras.VEHICLE_USED_CAR_SALES, sales_item, USED_CAR_SALES in services)
             yield sales_item
 
         if SERVICE_AND_PARTS in services:
@@ -88,5 +77,11 @@ class MitsubishiVNSpider(JSONBlobSpider):
             service_item["phone"] = "; ".join(filter(None, phone_services)) or phone
             service_item["opening_hours"] = self.parse_hours(service_hours.get("Dịch vụ", []))
             apply_category(Categories.SHOP_CAR_REPAIR, service_item)
-            apply_yes_no(Extras.CAR_PARTS, service_item, True)
             yield service_item
+
+            parts_item = deepcopy(item)
+            parts_item["ref"] = f"{item['ref']}-parts"
+            parts_item["phone"] = "; ".join(filter(None, phone_services)) or phone
+            parts_item["opening_hours"] = self.parse_hours(service_hours.get("Dịch vụ", []))
+            apply_category(Categories.SHOP_CAR_PARTS, parts_item)
+            yield parts_item

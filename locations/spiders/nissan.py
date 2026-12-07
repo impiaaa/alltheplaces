@@ -11,7 +11,6 @@ from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 
 
-# Although API url appears to be covering EU only, but actually scrapes multiple non EU countries as well.
 class NissanSpider(scrapy.Spider):
     name = "nissan"
     BRANDS = {
@@ -79,8 +78,7 @@ class NissanSpider(scrapy.Spider):
                 sales_item = item.deepcopy()
                 sales_item["ref"] = f"{item['ref']}-sales"
                 apply_category(Categories.SHOP_CAR, sales_item)
-                apply_yes_no(Extras.USED_CAR_SALES, sales_item, self.is_used_car_sales(services))
-                apply_yes_no(Extras.CAR_REPAIR, sales_item, self.is_car_service(services))
+                apply_yes_no(Extras.VEHICLE_USED_CAR_SALES, sales_item, self.is_used_car_sales(services))
                 yield sales_item
 
             if self.is_car_service(services):

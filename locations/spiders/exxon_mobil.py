@@ -1,10 +1,16 @@
-from scrapy.http import JsonRequest
+from typing import Any, Iterable
+
+from chompjs import chompjs
+from scrapy import Request
+from scrapy.http import JsonRequest, Response
 from scrapy.spiders import SitemapSpider
 
 from locations.categories import Categories, Extras, Fuel, FuelCards, PaymentMethods, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 from locations.pipelines.address_clean_up import clean_address
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
 from locations.user_agents import BROWSER_DEFAULT
 
 # We can get the first 250 from the API, but can't find a way to get the next 250 :(
@@ -12,12 +18,12 @@ from locations.user_agents import BROWSER_DEFAULT
 # "https://www.exxon.com/en/api/locator/Locations?DataSource=RetailGasStations",
 
 
-# This data is also in Microsofts Virtual Earth, but we don't have a key with read access :(
+# This data is also in Microsoft's Virtual Earth, but we don't have a key with read access :(
 # dataset_id = "5857976ca2ae4a8c9a546777ed33c1cd"
 # dataset_name = "WEP2_Retail_PROD/RetailGasStations"
 
 
-class ExxonMobilSpider(SitemapSpider):
+class ExxonMobilSpider(SitemapSpider, PlaywrightSpider):
     name = "exxon_mobil"
     sitemap_urls = [
         "https://www.esso.co.uk/robots.txt",
@@ -25,7 +31,6 @@ class ExxonMobilSpider(SitemapSpider):
         "https://www.esso.no/robots.txt",
         "https://www.esso.lu/robots.txt",
         "https://www.esso.com.cy/robots.txt",
-        "https://www.fuels.esso.co.th/robots.txt",
         "https://www.esso.com.sg/robots.txt",
         "https://www.mobil.co.nz/sitemap.xml",
         "https://www.esso.com.hk/robots.txt",
@@ -36,15 +41,16 @@ class ExxonMobilSpider(SitemapSpider):
         "https://saipan.mobil.com/robots.txt",
         "https://www.exxon.com/robots.txt",
         "https://www.esso.be/robots.txt",
-        "https://carburant.esso.fr/robots.txt",
         "https://www.esso.nl/robots.txt",
     ]
     sitemap_rules = [(r"/find-station/.+-\d+$", "parse")]
-    custom_settings = {
+    custom_settings = DEFAULT_PLAYWRIGHT_SETTINGS | {
+        "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 120 * 1000,
         "ROBOTSTXT_OBEY": False,
         "USER_AGENT": BROWSER_DEFAULT,
         "RETRY_HTTP_CODES": [403],  # Sometimes server blocks and sometimes allows
         "RETRY_TIMES": 5,
+        "CONCURRENT_REQUESTS": 1,
     }
 
     brands = {
@@ -71,7 +77,7 @@ class ExxonMobilSpider(SitemapSpider):
     }
 
     # Rewrite the request to the API
-    def _parse_sitemap(self, response):
+    def _parse_sitemap(self, response: Response) -> Iterable[Request]:
         for request in super()._parse_sitemap(response):
             if request.callback == self.parse:
                 domain = request.url.split("/")[2]
@@ -85,8 +91,9 @@ class ExxonMobilSpider(SitemapSpider):
 
             yield request
 
-    def parse(self, response, **kwargs):
-        for location in response.json()["Locations"]:
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        # Extract JSON content wrapped in an HTML body
+        for location in chompjs.parse_js_object(response.text)["Locations"]:
             if location["Brand"] == "Mobilcard":
                 continue  # 170 NZ POIs that seem to third party ones that accept there loyalty cards
 
@@ -203,9 +210,6 @@ class ExxonMobilSpider(SitemapSpider):
             apply_yes_no(Fuel.KEROSENE, item, "Kerosene" in features)
             apply_yes_no(Fuel.ELECTRIC, item, "Electric Charger" in features, True)
             apply_yes_no(Fuel.ELECTRIC, item, "Electric Vehicle Charging" in features, True)
-
-            # if "Convenience Store" in features:
-            #    apply_category(Categories.SHOP_CONVENIENCE, item)
 
             yield item
 
