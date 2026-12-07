@@ -1,32 +1,34 @@
-from typing import Any
+from typing import Iterable
 
-from scrapy import Spider
 from scrapy.http import Response
 
 from locations.categories import Categories, apply_category
-from locations.dict_parser import DictParser
-from locations.pipelines.address_clean_up import merge_address_lines
+from locations.hours import DAYS_EN, DAYS_FULL, OpeningHours
+from locations.items import Feature
+from locations.storefinders.wp_store_locator import WPStoreLocatorSpider
 
 
-class ChssGBSpider(Spider):
+class ChssGBSpider(WPStoreLocatorSpider):
     name = "chss_gb"
     item_attributes = {
-        "name": "Chest, Heart and Stroke Scotland",
         "brand": "Chest, Heart and Stroke Scotland",
         "brand_wikidata": "Q30265706",
     }
+    allowed_domains = ["www.chss.org.uk"]
     start_urls = [
-        "https://www.chss.org.uk/wp-admin/admin-ajax.php?action=store_search&lat=56.81&lng=-4.18&max_results=50&search_radius=200"
+        "https://www.chss.org.uk/wp-admin/admin-ajax.php?action=store_search&autoload=1&lat=55.9533&lng=-3.1883"
     ]
+    days = DAYS_EN
 
-    def parse(self, response: Response, **kwargs: Any) -> Any:
-        for location in response.json():
-            item = DictParser.parse(location)
-            item["branch"] = location["store"]
-            item["street_address"] = merge_address_lines([item.pop("addr_full"), location["address2"]])
+    def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
+        item["branch"] = item.pop("name", None)
+        item["name"] = self.item_attributes["brand"]
+        apply_category(Categories.SHOP_CHARITY, item)
+        yield item
 
-            apply_category(Categories.SHOP_CHARITY, item)
-
-            # TODO Opening hours
-
-            yield item
+    def parse_opening_hours(self, feature: dict, days: dict) -> OpeningHours:
+        oh = OpeningHours()
+        for day in DAYS_FULL:
+            if hours := feature.get(day.lower()):
+                oh.add_ranges_from_string(f"{day} {hours}", days=days)
+        return oh

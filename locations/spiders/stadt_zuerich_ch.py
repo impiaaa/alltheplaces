@@ -4,24 +4,20 @@ import scrapy
 
 from locations.hours import DAYS_DE, OpeningHours
 from locations.items import Feature
+from locations.licenses import Licenses
 from locations.materials import MATERIALS_DE
 
 
-# Open Data of the City of Zürich, https://data.stadt-zuerich.ch/
 class StadtZuerichCHSpider(scrapy.Spider):
     name = "stadt_zuerich_ch"
     allowed_domains = ["ogd.stadt-zuerich.ch"]
-    download_timeout = 20
+    custom_settings = {"DOWNLOAD_TIMEOUT": 120}
 
-    dataset_attributes = {
-        "attribution": "optional",
+    dataset_attributes = Licenses.CC0.value | {
         "attribution:name:de": "Stadt Zürich",
         "attribution:name:en": "City of Zurich",
         "attribution:website:de": "https://www.stadt-zuerich.ch/",
         "attribution:website:en": "https://www.stadt-zuerich.ch/en.html",
-        "license": "Creative Commons Zero",
-        "license:website:de": "https://www.stadt-zuerich.ch/portal/de/index/ogd/rahmenbedingungen.html#nutzungsbedingungen",
-        "license:wikidata": "Q6938433",
     }
 
     operators = {
@@ -75,7 +71,7 @@ class StadtZuerichCHSpider(scrapy.Spider):
         # Sometimes we get 3 coordinates, but the z value is always zero.
         lon, lat = coords[0], coords[1]
         id = f["id"]
-        (operator, operator_wikidata) = self.operators.get(props.get("da"), (None, None))
+        operator, operator_wikidata = self.operators.get(props.get("da"), (None, None))
         tags = {
             "email": props.get("mail"),
             "name": self.parse_name(props),
@@ -157,7 +153,6 @@ class StadtZuerichCHSpider(scrapy.Spider):
 
     def parse_after_school(self, p):
         name = p["name"]
-        amenity = "kindergarten" if "Kindergarten" in name else "school"
         oh = OpeningHours()
         for day in ["Mo", "Tu", "We", "Th", "Fr"]:
             if "Morgen" in name:
@@ -169,10 +164,10 @@ class StadtZuerichCHSpider(scrapy.Spider):
             if "Abend" in name:
                 oh.add_range(day, open_time="15:30", close_time="18:00")
         return {
-            "amenity": amenity,
+            "amenity": "childcare",
             "after_school": "yes",
             "name": name.split("(")[0].strip().removesuffix(" MoT"),
-            "opening_hours": oh.as_opening_hours(),
+            "opening_hours": oh,
         }
 
     bench_models = {
@@ -207,21 +202,25 @@ class StadtZuerichCHSpider(scrapy.Spider):
     def parse_bicycle_parking(self, p):
         # For bicycle and motorcycle parkings, the data feed puts the
         # feature type into the name; the parkings have no real names.
+        default_tags = {"amenity": "bicycle_parking"}  # Fallback so category is never missing
         tags = {
             "Motorrad": {"amenity": "motorcycle_parking", "bicycle": "no"},
             "Velo": {"amenity": "bicycle_parking", "motorcycle": "no"},
             "Beide": {"amenity": "bicycle_parking", "motorcycle": "yes"},
-        }.get(p["name"])
+        }.get(p.get("name"), default_tags)
         operator, operator_wikidata = self.operators["Tiefbauamt"]
-        if tags is not None:
-            tags.update(
-                {
-                    "capacity": str(int(p.get("anzahl_pp", 0))) or None,
-                    "name": None,
-                    "operator": operator,
-                    "operator:wikidata": operator_wikidata,
-                }
-            )
+
+        raw_cap = str(p.get("anzahl_pp", "")).strip()
+        capacity = raw_cap if raw_cap.isdigit() else None
+
+        tags.update(
+            {
+                "capacity": capacity,
+                "name": None,
+                "operator": operator,
+                "operator:wikidata": operator_wikidata,
+            }
+        )
         return tags
 
     def parse_fountain(self, p):
@@ -280,7 +279,7 @@ class StadtZuerichCHSpider(scrapy.Spider):
                         else:
                             oh.add_range(DAYS_DE[day], open_am, close_pm, time_format="%H.%M")
                         break
-        return oh.as_opening_hours()
+        return oh
 
     def parse_park(self, p):
         tags = {"leisure": "park"}

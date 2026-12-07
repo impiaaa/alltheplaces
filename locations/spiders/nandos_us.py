@@ -1,39 +1,24 @@
-import json
-from typing import Any
+from typing import Iterable
 
-from scrapy.http import Response
-from scrapy.spiders import Spider
+from scrapy.http import TextResponse
+from scrapy.spiders import SitemapSpider
 
-from locations.categories import Extras, apply_yes_no
-from locations.dict_parser import DictParser
-from locations.hours import OpeningHours
+from locations.categories import Categories, apply_category
+from locations.items import Feature
 from locations.spiders.nandos import NANDOS_SHARED_ATTRIBUTES
+from locations.structured_data_spider import StructuredDataSpider
 
 
-class NandosUSSpider(Spider):
+class NandosUSSpider(SitemapSpider, StructuredDataSpider):
     name = "nandos_us"
     item_attributes = NANDOS_SHARED_ATTRIBUTES
-    start_urls = ["https://www.nandosperiperi.com/find/post-oak/"]
+    sitemap_urls = ["https://www.nandosperiperi.com/sitemap.xml"]
+    sitemap_rules = [(r"/restaurants/[^/?#]+/?$", "parse")]
+    wanted_types = ["Restaurant"]
 
-    def parse(self, response: Response, **kwargs: Any) -> Any:
-        data = json.loads(response.xpath('//script[@id="__NEXT_DATA__"]/text()').get())
-        for location in (
-            data["props"]["pageProps"]["location"]["restaurants"]
-            + data["props"]["pageProps"]["moreLocations"]["restaurants"]
-        ):
-            if location["status"] == "Hatching Soon":
-                continue
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
+        item["ref"] = item["ref"].split("/")[-1]
+        item["branch"] = item.pop("name").removeprefix("Nando's Peri Peri ")
+        apply_category(Categories.RESTAURANT, item)
 
-            item = DictParser.parse(location)
-            item["branch"] = item.pop("name")
-            item["website"] = "https://www.nandosperiperi.com/find/{}/".format(location["slug"])
-            item["facebook"] = location.get("facebookUrl")
-
-            apply_yes_no(Extras.INDOOR_SEATING, item, "Dine In" in location["amenities"])
-            apply_yes_no(Extras.OUTDOOR_SEATING, item, "Patio" in location["amenities"])
-
-            item["opening_hours"] = OpeningHours()
-            for rule in location["hours"].values():
-                item["opening_hours"].add_range(rule["day"], rule["to"], rule["from"], "%I:%M %p")
-
-            yield item
+        yield item

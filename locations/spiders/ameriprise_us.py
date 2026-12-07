@@ -1,38 +1,40 @@
-from scrapy.spiders import SitemapSpider
+import json
+from typing import Any
 
-from locations.google_url import extract_google_position
-from locations.items import Feature
-from locations.linked_data_parser import LinkedDataParser
+import scrapy
+from scrapy.http import JsonRequest, Response
+
+from locations.categories import Categories, apply_category
+from locations.dict_parser import DictParser
+from locations.pipelines.address_clean_up import merge_address_lines
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
 
 
-class AmeripriseUSSpider(SitemapSpider):
+class AmeripriseUSSpider(PlaywrightSpider):
     name = "ameriprise_us"
     item_attributes = {"brand": "Ameriprise Financial", "brand_wikidata": "Q2843129"}
-    sitemap_urls = ["https://www.ameripriseadvisors.com/robots.txt"]
-    sitemap_rules = [(r"/contact/$", "parse")]
-    drop_attributes = {"image"}
+    start_urls = ["https://www.ameripriseadvisors.com/find-a-financial-advisor-by-state/"]
+    custom_settings = DEFAULT_PLAYWRIGHT_SETTINGS
 
-    def parse(self, response):
-        properties = LinkedDataParser.parse(response, "ContactPage")
-        extract_google_position(properties, response)
-        properties.update(
-            {
-                "ref": response.url,
-                "website": response.urljoin(response.xpath('//*[.="Home"]//@href').get()),
-                "name": response.css(".advisor-or-team-name ::text").get(),
-                "street_address": response.css("[id$=AddressLine1] ::text").get(),
-                "extras": {
-                    "addr:unit": response.css("[id$=AddressLine2] ::text").get(),
-                    "fax": response.css("[id$=AddressFax] ::text").get(),
-                },
-                "city": response.css("[id$=AddressCity] ::text").get(),
-                "state": response.css("[id$=AddressState] ::text").get(),
-                "postcode": response.css("[id$=AddressZip] ::text").get(),
-                "phone": response.css("[id$=AddressPhone] ::text").get(),
-                "email": response.css("[id$=AddressEmail] ::text").get(),
-            }
-        )
-        properties["opening_hours"] = LinkedDataParser.parse_opening_hours(
-            {"openingHours": response.css('[itemprop="openingHours"]::attr(content)').getall()}
-        )
-        yield Feature(properties)
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        for state in response.xpath('//*[@class="public-sitemap-list"]//a/text()').getall():
+            yield scrapy.Request(url=response.urljoin(state), callback=self.parse_city, cb_kwargs={"state": state})
+
+    def parse_city(self, response: Response, state: str) -> Any:
+        for city in response.xpath('//*[@class="public-sitemap-list"]//a/text()').getall():
+            payload = {"searchTerm": f"{city}, {state}", "numberOfRowsToReturn": "50", "searchType": "city, state"}
+            yield JsonRequest(
+                url="https://www.ameripriseadvisors.com/api/locatorsearch/search/",
+                data={"criteria": json.dumps(payload)},
+                callback=self.parse_details,
+            )
+
+    def parse_details(self, response: Response) -> Any:
+        for advisor in response.json().get("locatorResultModels", []):
+            for location in advisor.get("locations", []):
+                item = DictParser.parse(location)
+                item.pop("name")
+                item["ref"] = item["street_address"] = merge_address_lines([location["address1"], location["address2"]])
+                apply_category(Categories.OFFICE_FINANCIAL_ADVISOR, item)
+                yield item

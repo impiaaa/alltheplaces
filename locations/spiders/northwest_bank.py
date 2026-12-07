@@ -1,29 +1,25 @@
-import scrapy
+from typing import Iterable
+
+from scrapy.http import Response, TextResponse
+from scrapy.spiders import SitemapSpider
 
 from locations.categories import Categories, apply_category
+from locations.items import Feature
 from locations.linked_data_parser import LinkedDataParser
-from locations.microdata_parser import MicrodataParser
+from locations.structured_data_spider import StructuredDataSpider
 
 
-class NorthwestBankSpider(scrapy.spiders.SitemapSpider):
+class NorthwestBankSpider(SitemapSpider, StructuredDataSpider):
     name = "northwest_bank"
     item_attributes = {"brand": "Northwest Bank", "brand_wikidata": "Q7060191"}
-    allowed_domains = ["northwest.bank"]
-    sitemap_urls = ["https://locations.northwest.bank/robots.txt"]
+    sitemap_urls = ["https://locations.northwest.bank/sitemap.xml"]
+    sitemap_rules = [(r"https://locations.northwest.bank/[^/]+/[^/]+/[^/]+", "parse_sd")]
 
-    def parse(self, response):
-        # Contains branch hours and and drive thru hours undifferentiated;
-        # inject a scope to keep them from collapsing
-        for div in response.xpath('(//h2/..)[.//*[@itemprop="openingHours"]]'):
-            div.root.set("itemscope")
-            div.root.set("itemprop", "department")
-            div.root.set("itemtype", "http://schema.org/Department")
-            h2 = div.xpath("./h2")[0]
-            h2.root.set("itemprop", "name")
-        for city in response.css('[itemprop="address"] .Address-city'):
-            city.root.set("itemprop", "addressLocality")
-        MicrodataParser.convert_to_json_ld(response.selector)
-        item = LinkedDataParser.parse(response, "BankOrCreditUnion")
-        if item:
-            apply_category(Categories.BANK, item)
+    def iter_linked_data(self, response: Response) -> Iterable[dict]:
+        for ld_obj in LinkedDataParser.iter_linked_data(response):
+            if ld_obj.get("credentialSubject"):
+                yield ld_obj["credentialSubject"]
+
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
+        apply_category(Categories.BANK, item)
         yield item

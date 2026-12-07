@@ -3,6 +3,7 @@ import re
 
 import scrapy
 
+from locations.categories import Categories, apply_category
 from locations.items import Feature
 from locations.user_agents import BROWSER_DEFAULT
 
@@ -11,10 +12,7 @@ class MarinerFinanceSpider(scrapy.Spider):
     name = "mariner_finance"
     item_attributes = {"brand": "Mariner Finance"}
     allowed_domains = ["www.marinerfinance.com", "loans.marinerfinance.com"]
-    start_urls = [
-        "https://www.marinerfinance.com/location-sitemap.xml",
-    ]
-    download_delay = 0.3
+    start_urls = ["https://www.marinerfinance.com/location-sitemap.xml"]
 
     def parse(self, response):
         response.selector.remove_namespaces()
@@ -24,13 +22,11 @@ class MarinerFinanceSpider(scrapy.Spider):
             yield scrapy.Request(url, callback=self.parse_store)
 
     def parse_store(self, response):
-        branch = response.xpath('//h2[contains(text(), "Address")]/following::a/following::text()').extract_first()
+        branch = response.xpath('//h2[contains(text(), "Address")]/following::a/following::text()').get()
         branch_number = re.search(r"Branch Number:\s([0-9]+)\s*.*", branch).group(1)
 
         data = json.loads(
-            response.xpath(
-                '//script[@type="application/ld+json" and contains(text(), "streetAddress")]/text()'
-            ).extract_first()
+            response.xpath('//script[@type="application/ld+json" and contains(text(), "streetAddress")]/text()').get()
         )
 
         meta = {
@@ -87,4 +83,6 @@ class MarinerFinanceSpider(scrapy.Spider):
         properties["lat"] = lat
         properties["lon"] = lon
 
-        yield Feature(**properties)
+        item = Feature(**properties)
+        apply_category(Categories.SHOP_MONEY_LENDER, item)
+        yield item

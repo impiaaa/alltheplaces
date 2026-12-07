@@ -1,21 +1,21 @@
 import datetime
 import re
+from typing import AsyncIterator
 
-import scrapy
-from scrapy import Selector
-from scrapy.http import JsonRequest
+from scrapy import Selector, Spider
+from scrapy.http import JsonRequest, Request
 
 from locations.hours import OpeningHours, day_range, sanitise_day
 from locations.items import Feature
 
 
-class LaFitnessSpider(scrapy.Spider):
+class LaFitnessSpider(Spider):
     name = "la_fitness"
     item_attributes = {"brand": "LA Fitness", "brand_wikidata": "Q6457180"}
     allowed_domains = ["lafitness.com"]
     requires_proxy = True
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         yield JsonRequest(
             url="https://lafitness.com/Pages/GetClubLocations.aspx/GetClubLocation",
             method="POST",
@@ -24,7 +24,7 @@ class LaFitnessSpider(scrapy.Spider):
     def parse_hours(self, elems: Selector) -> OpeningHours:
         opening_hours = OpeningHours()
 
-        hours = elems.xpath(".//text()").extract()
+        hours = elems.xpath(".//text()").getall()
 
         if not hours:
             return None
@@ -66,9 +66,9 @@ class LaFitnessSpider(scrapy.Spider):
 
         properties.update(
             {
-                "phone": response.xpath('//span[contains(@id, "lblClubPhone")]/text()').extract_first(),
-                "street_address": response.xpath('//span[contains(@id, "lblClubAddress")]/text()').extract_first(),
-                "postcode": response.xpath('//span[contains(@id, "lblZipCode")]/text()').extract_first(),
+                "phone": response.xpath('//span[contains(@id, "lblClubPhone")]/text()').get(),
+                "street_address": response.xpath('//span[contains(@id, "lblClubAddress")]/text()').get(),
+                "postcode": response.xpath('//span[contains(@id, "lblZipCode")]/text()').get(),
                 "website": response.url,
                 "opening_hours": self.parse_hours(response.xpath('//div[@id="divClubHourPanel"]//tr')),
             }
@@ -90,7 +90,7 @@ class LaFitnessSpider(scrapy.Spider):
                 "state": location["State"],
             }
 
-            yield scrapy.Request(
+            yield Request(
                 "https://www.lafitness.com/pages/" + location["ClubHomeURL"],
                 callback=self.parse_club,
                 meta={"properties": properties},

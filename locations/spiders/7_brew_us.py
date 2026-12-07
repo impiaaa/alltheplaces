@@ -9,20 +9,16 @@ class SevenBrewUSSpider(SitemapSpider):
     name = "7_brew_us"
     allowed_domains = ["7brew.com"]
     start_urls = ["https://7brew.com"]
-    item_attributes = {
-        "brand": "7 Brew",
-        "brand_wikidata": "Q127688691",
-    }
+    item_attributes = {"brand": "7 Brew", "brand_wikidata": "Q131838275"}
     sitemap_urls = ["https://7brew.com/sitemap.xml"]
-    sitemap_rules = [
-        ("/location/", "parse"),
-    ]
+    sitemap_rules = [("/location/", "parse")]
 
     def parse(self, response):
         item = Feature()
         item["name"] = response.xpath("//h1//text()").get()
         item["street_address"] = response.xpath("//h5//text()").get()
-        item["addr_full"] = ",".join([item["street_address"], response.xpath("//em/text()").get()])
+        if city_state := response.xpath("//em/text()").get():
+            item["city"], item["state"] = city_state.split(",")
         item["ref"] = item["website"] = response.url
         item["opening_hours"] = OpeningHours()
         for day_time in response.xpath("//tbody/tr"):

@@ -1,7 +1,7 @@
-from typing import Any, Iterable
+import re
+from typing import Any, AsyncIterator
 
-import scrapy
-from scrapy import Request
+from scrapy import Spider
 from scrapy.http import JsonRequest, Response
 
 from locations.categories import (
@@ -50,6 +50,7 @@ BRANDS_MAPPING = {
     "EX-OMV": ("MOL", "Q549181"),
     "TIFON": ("Tifon", None),
     "ENERGOPETROL": ("Energopetrol", "Q120433"),
+    "SHELL": ("Shell", "Q110716465"),
 }
 
 FUEL_MAPPING = {
@@ -74,13 +75,13 @@ FUEL_MAPPING = {
     "EVO DIESEL PLUS (DIESEL PREMIUM)": Fuel.DIESEL,
     "EVO DIESEL PLUS": Fuel.DIESEL,
     "LPG": Fuel.LPG,
-    "MOL RACING FUEL": "fuel:octane_102",
+    "MOL RACING FUEL": Fuel.OCTANE_102,
     "MAINGRADE 95": Fuel.OCTANE_95,
     "PREMIUM GASOLINE": Fuel.OCTANE_95,
     "PREMIUM DIESEL": Fuel.DIESEL,
     "MAINGRADE DIESEL": Fuel.DIESEL,
     "MAINGRADE 95 PLUS": Fuel.OCTANE_95,
-    "RACING 102": "fuel:octane_102",
+    "RACING 102": Fuel.OCTANE_102,
     "XXL DIESEL": Fuel.DIESEL,
 }
 
@@ -94,6 +95,7 @@ SERVICES_MAPPING = {
     "Hoover": Extras.VACUUM_CLEANER,
     "Hot dog": "fast_food",
     "Internet (wifi)": Extras.WIFI,
+    "Internet Wifi": Extras.WIFI,
     "Lubricant": Fuel.ENGINE_OIL,
     "Shower room": Extras.SHOWERS,
     "Truck friendly": Access.HGV,
@@ -153,14 +155,11 @@ CARDS_MAPPING = {
 }
 
 
-# MOL data is also available at https://www.molgroupcards.com/station-finder
-# along with other brands, but not all POIs on this page have fuel types and services.
-class MolSpider(scrapy.Spider):
+class MolSpider(Spider):
     name = "mol"
-    custom_settings = {"ROBOTSTXT_OBEY": False}
-    download_timeout = 90
+    custom_settings = {"DOWNLOAD_TIMEOUT": 90}
 
-    def start_requests(self) -> Iterable[Request]:
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for country in COUNTRIES.values():
             yield JsonRequest(
                 url="https://tankstellenfinder.molaustria.at/api.php",
@@ -187,16 +186,17 @@ class MolSpider(scrapy.Spider):
             self.parse_attribute(item, poi, "cards", CARDS_MAPPING)
             self.parse_attribute(item, poi, "services", SERVICES_MAPPING)
             self.parse_brand(item, poi)
+            if item.get("brand") and (label := item.pop("name", None)) and not re.search(r"\d", label):
+                item["branch"] = re.sub(r"^(?:TOTAL EXPRESS|TOTAL|MOL)\s+", "", label, flags=re.IGNORECASE)
             self.parse_hours(item, poi)
             apply_category(Categories.FUEL_STATION, item)
             yield item
 
     def parse_attribute(self, item, data: dict, attribute_name: str, mapping: dict) -> Any:
+        mapping = {key.lower(): tag for key, tag in mapping.items()}
         for attribute in data.get(attribute_name, {}).get("values", []):
-            name = attribute.get("name")
-            if attribute_name == "fuelsAndAdditives":
-                name = name.upper() if name else ""
-            if tag := mapping.get(name):
+            name = attribute.get("name") or ""
+            if tag := mapping.get(name.lower()):
                 apply_yes_no(tag, item, True)
             else:
                 self.crawler.stats.inc_value(f"atp/mol/{attribute_name}/failed/{name}")

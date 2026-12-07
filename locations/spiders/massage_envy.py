@@ -1,5 +1,9 @@
+from typing import Iterable
+
+from scrapy.http import TextResponse
 from scrapy.spiders import SitemapSpider
 
+from locations.items import Feature
 from locations.structured_data_spider import StructuredDataSpider
 
 
@@ -11,5 +15,7 @@ class MassageEnvySpider(SitemapSpider, StructuredDataSpider):
     sitemap_rules = [
         (r"^https://locations.massageenvy.com/[^/]+/[^/]+/[^/]+.html$", "parse_sd"),
     ]
-    wanted_types = ["LocalBusiness"]
-    drop_attributes = {"image"}
+
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
+        item["branch"] = item.pop("name").removeprefix("Massage Envy - ")
+        yield item

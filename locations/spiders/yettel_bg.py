@@ -1,54 +1,42 @@
-import io
+from typing import Any
 
-from openpyxl import load_workbook
 from scrapy import Spider
+from scrapy.http import Response
 
-from locations.items import Feature
+from locations.dict_parser import DictParser
+from locations.hours import CLOSED_BG, OpeningHours
 
 
 class YettelBGSpider(Spider):
     name = "yettel_bg"
-    item_attributes = {
-        "brand": "Yettel",
-        "brand_wikidata": "Q14915070",
-        "country": "BG",
-    }
-    start_urls = ["https://www.yettel.bg/faq/digital-customer-service/store-locator"]
-    no_refs = True
-    custom_settings = {"ROBOTSTXT_OBEY": False}
+    item_attributes = {"brand": "Yettel", "brand_wikidata": "Q14915070"}
+    start_urls = ["https://www.yettel.bg/eshop/bff/v1/reactRequest/getStoresList"]
 
-    def parse(self, response):
-        yield response.follow(
-            url=response.xpath('//input[@id="hdnExcelFile"]/@value').get(), callback=self.parse_spreadsheet
-        )
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        for store in response.json()["stores"]:
+            item = DictParser.parse(store)
+            item["name"] = None
+            item["street_address"] = store["address"]["bg"]
+            item["city"] = store["city"]["bg"]
 
-    def parse_spreadsheet(self, response):
-        if "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" in response.headers.get(
-            "Content-Type"
-        ).decode("utf-8"):
-            excel_file = response.body
-
-            excel_data = io.BytesIO(excel_file)
-            workbook = load_workbook(excel_data, read_only=True)
-
-            sheet = workbook.active
-
-            data = []
-            for row in sheet.iter_rows(values_only=True):
-                data.append(row)
-
-            headers = data[0]
-            json_data = []
-            for row in data[1:]:
-                json_data.append({headers[i]: cell for i, cell in enumerate(row)})
-
-            for store in json_data:
-                item = Feature()
-
-                item["lat"] = store["latitude"]
-                item["lon"] = store["longitude"]
-
-                item["street_address"] = store["address_loc"]
-                item["city"] = store["city_loc"]
-
+            mo_fr_hours = store["workingTimeMoFr"]
+            if "временнозатворен" in mo_fr_hours:
+                # The store is temporarily closed, skip opening hours
+                item["opening_hours"] = "closed"
                 yield item
+                continue
+
+            oh = OpeningHours()
+            if mo_fr_hours is not None:
+                oh.add_ranges_from_string(f"Mo-Fr {mo_fr_hours}", closed=CLOSED_BG)
+
+            sat_hours = store["workingTimeSat"]
+            if sat_hours is not None:
+                oh.add_ranges_from_string(f"Sa {sat_hours}", closed=CLOSED_BG)
+
+            sun_hours = store["workingTimeSun"]
+            if sun_hours is not None:
+                oh.add_ranges_from_string(f"Su {sun_hours}", closed=CLOSED_BG)
+
+            item["opening_hours"] = oh
+            yield item

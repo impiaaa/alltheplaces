@@ -1,30 +1,46 @@
-import re
+from typing import Any, AsyncIterator
 
-from scrapy.spiders import SitemapSpider
+from scrapy.http import JsonRequest, Response
+from scrapy.spiders import Spider
 
-from locations.structured_data_spider import StructuredDataSpider
+from locations.dict_parser import DictParser
+from locations.pipelines.address_clean_up import merge_address_lines
 
 
-class BobJaneTmartsAUSpider(SitemapSpider, StructuredDataSpider):
+class BobJaneTmartsAUSpider(Spider):
     name = "bob_jane_tmarts_au"
-    item_attributes = {"brand_wikidata": "Q16952468"}
-    allowed_domains = ["www.bobjane.com.au"]
-    sitemap_urls = ["https://www.bobjane.com.au/sitemaps/public/store_search.xml.gz"]
-    sitemap_rules = [
-        (r"shop/.*$", "parse_sd"),
-    ]
-    drop_attributes = {"image"}
+    item_attributes = {"brand": "Bob Jane T-Marts", "brand_wikidata": "Q16952468"}
 
-    def post_process_item(self, item, response, ld_data, **kwargs):
-        item["lat"], item["lon"] = self.parse_lat_lon(response)
-        yield item
+    async def start(self) -> AsyncIterator[Any]:
+        yield JsonRequest(
+            url="https://www.bobjane.com.au/api/2026-01/graphql.json",
+            data={"query": """{
+              locations(first:250,sortKey:NAME) {
+                edges {
+                  node {
+                    id
+                    address {
+                      phone
+                      longitude
+                      latitude
+                      formatted
+                      provinceCode
+                    }
+                    name
+                  }
+                }
+              }
+            }"""},
+        )
 
-    @staticmethod
-    def parse_lat_lon(response):
-        # Raw text is: location&quot;:&quot;-37.99739838,145.22099304&quot
-        props = response.xpath('//div[@data-react-class="ShopHeader"]/@data-react-props').get().replace("&quot;", '"')
-        match = re.search(r'"location":"([\-\d\.]+),([\d\.]+)"', props)
-        if match:
-            return (float(match.group(1)), float(match.group(2)))
-        else:
-            return (None, None)
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        for location in response.json()["data"]["locations"]["edges"]:
+            if location["node"]["name"].startswith("warehouse"):
+                continue
+            location.update(location.pop("node"))
+            location.update(location.pop("address"))
+            item = DictParser.parse(location)
+            item["branch"] = item.pop("name")
+            item["addr_full"] = merge_address_lines(location["formatted"])
+            item["website"] = f"https://www.bobjane.com.au/pages/{item['branch'].lower().replace(' ','-')}-t-marts"
+            yield item

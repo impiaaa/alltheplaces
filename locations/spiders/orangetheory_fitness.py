@@ -1,6 +1,8 @@
 import json
+from typing import Any
 
 import scrapy
+from scrapy.http import Response
 
 from locations.items import Feature
 
@@ -34,14 +36,12 @@ class OrangetheoryFitnessSpider(scrapy.Spider):
         "https://api.orangetheory.co/partners/studios/v2?country=United+Arab+Emirates",
         "https://api.orangetheory.co/partners/studios/v2?country=United+Kingdom",
     ]
-    download_delay = 0.3
 
-    def parse(self, response):
+    def parse(self, response: Response, **kwargs: Any) -> Any:
         location_data = json.loads(response.text)
         locations = location_data["data"]
 
         for location in locations:
-            # Handle junk data
             if " live" in location[0]["studioName"].lower():  # Skip Orangetheory Live virtual records
                 continue
             if location[0]["studioLocation"]["physicalAddress"] in [
@@ -57,7 +57,6 @@ class OrangetheoryFitnessSpider(scrapy.Spider):
             if location[0]["studioName"] == "LatLong":  # Skip latlon placeholder record
                 continue
 
-            # Handle coordinates
             if float(location[0]["studioLocation"]["latitude"]) < -55.0:  # Drop handful of bad coords in Antarctica
                 lat = lon = ""
             elif float(location[0]["studioLocation"]["longitude"]) < -180.0:  # Drop handful of bad coords

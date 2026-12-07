@@ -1,15 +1,15 @@
-import scrapy
+from typing import AsyncIterator
+
+from scrapy import Spider
 from scrapy.http import JsonRequest
 
 from locations.categories import Categories, apply_category
 from locations.items import Feature
 
 
-class DiSpider(scrapy.Spider):
+class DiSpider(Spider):
     name = "di"
-    item_attributes = {
-        "brand": "Di",
-    }
+    item_attributes = {"brand": "Di", "brand_wikidata": "Q122955082"}
     custom_settings = {
         "ROBOTSTXT_OBEY": False,
         "DEFAULT_REQUEST_HEADERS": {
@@ -19,7 +19,7 @@ class DiSpider(scrapy.Spider):
         },
     }
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         yield JsonRequest(
             url="https://www.di.be/ajax.V1.php/fr_FR/Rbs/Storelocator/Store/",
             data={

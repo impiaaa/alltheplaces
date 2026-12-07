@@ -1,22 +1,29 @@
-from json import loads
 from typing import Iterable
 
 from scrapy import Selector
-from scrapy.http import Response
+from scrapy.linkextractors import LinkExtractor
+from scrapy.spiders import CrawlSpider, Rule
 
 from locations.items import Feature
-from locations.storefinders.amasty_store_locator import AmastyStoreLocatorSpider
+from locations.structured_data_spider import StructuredDataSpider
+from locations.user_agents import BROWSER_DEFAULT
 
 
-class LibroATSpider(AmastyStoreLocatorSpider):
+class LibroATSpider(CrawlSpider, StructuredDataSpider):
     name = "libro_at"
     item_attributes = {"brand": "Libro", "brand_wikidata": "Q1823138"}
-    start_urls = ["https://www.libro.at/rest/V1/mthecom/storelocator/locations"]
-
-    def parse(self, response: Response) -> Iterable[Feature]:
-        yield from self.parse_features(loads(response.xpath("/response/text()").get())["items"])
+    requires_proxy = True
+    brands = {
+        "libro": {"brand": "Libro", "brand_wikidata": "Q1823138"},
+        "pagro": {"brand": "Pagro", "brand_wikidata": "Q57550022"},
+    }
+    start_urls = ["https://www.pagro.at/filialfinder"]
+    rules = [Rule(LinkExtractor(allow="/filialfinder/"), callback="parse_sd")]
+    custom_settings = {"USER_AGENT": BROWSER_DEFAULT}
+    wanted_types = ["Store"]
+    time_format = "%H:%M:%S"
 
     def post_process_item(self, item: Feature, feature: dict, popup_html: Selector) -> Iterable[Feature]:
-        item["ref"], item["street_address"] = item.pop("name").split(": ", 1)
-
+        brand, item["addr_full"] = item.pop("name").split(" Filiale ", 1)
+        item.update(self.brands[brand.lower()])
         yield item

@@ -1,21 +1,15 @@
-import json
+from json import dumps, loads
+from typing import AsyncIterator
 
-import scrapy
+from scrapy import Spider
+from scrapy.http import Request
 
 from locations.categories import Categories, apply_category
 from locations.geo import MILES_TO_KILOMETERS, vincenty_distance
+from locations.hours import sanitise_day
 from locations.items import Feature
 from locations.searchable_points import open_searchable_points
 
-DAYS_NAME = {
-    "MO": "Mo",
-    "TU": "Tu",
-    "WE": "We",
-    "TH": "Th",
-    "FR": "Fr",
-    "SA": "Sa",
-    "SU": "Su",
-}
 USPS_URL = "https://tools.usps.com/UspsToolsRestServices/rest/POLocator/findLocations"
 USPS_HEADERS = {
     "origin": "https://tools.usps.com",
@@ -24,19 +18,19 @@ USPS_HEADERS = {
 }
 
 
-class UspsCollectionBoxesSpider(scrapy.Spider):
+class UspsCollectionBoxesSpider(Spider):
     name = "usps_collection_boxes"
+    custom_settings = {"DOWNLOAD_DELAY": 0.1}
     item_attributes = {"operator": "United States Postal Service", "operator_wikidata": "Q668687"}
     allowed_domains = ["usps.com"]
-    download_delay = 0.1
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         with open_searchable_points("us_centroids_100mile_radius.csv") as points:
             next(points)
             for point in points:
                 _, lat, lon = tuple(map(float, point.strip().split(",")))
 
-                current_state = json.dumps(
+                current_state = dumps(
                     {
                         "lbro": "",
                         "requestRefineHours": "",
@@ -49,7 +43,7 @@ class UspsCollectionBoxesSpider(scrapy.Spider):
                     }
                 )
 
-                yield scrapy.Request(
+                yield Request(
                     USPS_URL,
                     method="POST",
                     body=current_state,
@@ -71,7 +65,7 @@ class UspsCollectionBoxesSpider(scrapy.Spider):
                 pass
             else:
                 d = hour["dayOfTheWeek"]
-                day = DAYS_NAME[d]
+                day = sanitise_day(d)
                 close_time = hour["times"][0]["close"][:-3]
 
                 if not this_day_group:
@@ -97,7 +91,7 @@ class UspsCollectionBoxesSpider(scrapy.Spider):
         return collection_times
 
     def parse(self, response):
-        stores = json.loads(response.body)
+        stores = loads(response.body)
 
         stores = stores.get("locations") or []
 
@@ -116,7 +110,7 @@ class UspsCollectionBoxesSpider(scrapy.Spider):
                     angle,
                 )
 
-                current_state = json.dumps(
+                current_state = dumps(
                     {
                         "lbro": "",
                         "requestRefineHours": "",
@@ -129,7 +123,7 @@ class UspsCollectionBoxesSpider(scrapy.Spider):
                     }
                 )
 
-                yield scrapy.Request(
+                yield Request(
                     url=USPS_URL,
                     method="POST",
                     body=current_state,

@@ -1,9 +1,10 @@
 import json
+import re
 
 import scrapy
 
 from locations.dict_parser import DictParser
-from locations.hours import DAYS, OpeningHours
+from locations.hours import OpeningHours
 
 
 class GelsonsSpider(scrapy.spiders.SitemapSpider):
@@ -14,7 +15,6 @@ class GelsonsSpider(scrapy.spiders.SitemapSpider):
         "country": "US",
     }
 
-    download_delay = 0.2
     sitemap_urls = ["https://www.gelsons.com/sitemap.xml"]
     sitemap_rules = [("/stores/", "parse_store")]
 
@@ -25,40 +25,18 @@ class GelsonsSpider(scrapy.spiders.SitemapSpider):
             yield entry
 
     def parse_store(self, response):
-        content = json.loads(response.xpath('//script[@type="application/json"]/text()').extract_first())["props"][
-            "pageProps"
-        ]
+        content = json.loads(response.xpath('//script[@type="application/json"]/text()').get())["props"]["pageProps"]
         store_json = content["store"]
-        hours = content["pageComponents"][0]["headline"]
 
         item = DictParser.parse(store_json)
+        item["branch"] = item.pop("name")
         item["street_address"] = item.pop("addr_full", None)
         item["phone"] = store_json["storePhone"]
         item["website"] = response.url
-        item["opening_hours"] = self.parse_hours(hours)
+        if hours := content["pageComponents"][0]["headline"]:
+            item["opening_hours"] = OpeningHours()
+            item["opening_hours"].add_ranges_from_string(
+                "Mo-Su " + re.sub(r"(\d)([ap])\b", r"\1\2m", hours.split(",")[0].removeprefix("Hours:"))
+            )
 
         yield item
-
-    def parse_hours(self, hour_string):
-        """Hours look like one of the following:
-
-        Hours: 7am - 9pm, 7 days a week
-        Hours: 7am - 9:30pm, 7 days a week
-
-        """
-        hours = OpeningHours()
-        open_time = hour_string.split(": ")[1].split(" - ")[0].replace(" ", "")
-        close_time = hour_string.split(" - ")[1].split(",")[0].replace(" ", "")
-
-        # Add minutes, if necessary
-        if ":" not in open_time:
-            open_time = f"{open_time[:-2]}:00am"
-
-        if ":" not in close_time:
-            close_time = f"{close_time[:-2]}:00pm"
-
-        if "7 days a week" in hour_string:
-            for day in DAYS:
-                hours.add_range(day, open_time, close_time, time_format="%I:%M%p")
-
-        return hours

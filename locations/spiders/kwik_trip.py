@@ -1,6 +1,6 @@
 from typing import Any
 
-import scrapy
+from scrapy import Spider
 from scrapy.http import JsonRequest, Response
 
 from locations.categories import Categories, Extras, Fuel, apply_category, apply_yes_no
@@ -11,31 +11,33 @@ from locations.pipelines.address_clean_up import merge_address_lines
 BRANDS = {
     "KWIK SPIRITS": {"name": "Kwik Spirits"},
     "KWIK STAR": {"name": "Kwik Star", "brand": "Kwik Star", "brand_wikidata": "Q123269534"},
-    "KWIK TRIP": {"name": "Kwik Trip"},
+    "KWIK TRIP": {"name": "Kwik Trip", "brand": "Kwik Trip", "brand_wikidata": "Q6450420"},
     "STOP N GO": {"name": "Stop N Go"},
     "TOBACCO OUTLET PLUS": {"name": "Tobacco Outlet Plus"},
     "TOBACCO OUTLET PLUS GROCERY": {"name": "Tobacco Outlet Plus Grocery"},
 }
 
 
-class KwikTripSpider(scrapy.Spider):
+class KwikTripSpider(Spider):
     name = "kwik_trip"
     item_attributes = {"brand": "Kwik Trip", "brand_wikidata": "Q6450420"}
     allowed_domains = ["www.kwiktrip.com"]
     start_urls = ["https://www.kwiktrip.com/Maps-Downloads/Store-List"]
-    requires_proxy = True
 
     def parse(self, response: Response, **kwargs: Any) -> Any:
-        for location in response.xpath("(//tr)[position()>1]"):
+        for location in response.xpath('//table[contains(@class, "kwiktrip-table")]/tbody/tr'):
             yield JsonRequest(
                 url="https://www.kwiktrip.com/locproxy.php?location={}".format(
-                    location.xpath('.//td[@class="column-1"]/text()').get()
+                    location.xpath("normalize-space(./td[1])").get()
                 ),
                 callback=self.parse_location,
             )
 
     def parse_location(self, response: Response, **kwargs: Any) -> Any:
         location = response.json()
+        if "address" not in location:
+            # Store may be coming soon or closed
+            return
         item = DictParser.parse(location)
         item["street_address"] = merge_address_lines([location["address"]["address1"], location["address"]["address2"]])
 

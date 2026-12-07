@@ -9,12 +9,11 @@ from locations.spiders.carrefour_fr import (
     CARREFOUR_SUPERMARKET,
     parse_brand_and_category_from_mapping,
 )
-from locations.user_agents import CHROME_LATEST
 
 
 class CarrefourBESpider(scrapy.Spider):
     name = "carrefour_be"
-    start_urls = ["https://winkels.carrefour.be/api/v3/locations"]
+    start_urls = ["https://winkels.carrefour.be/locations"]
     brands = {
         "express": CARREFOUR_EXPRESS,
         "orange": CARREFOUR_EXPRESS,
@@ -23,8 +22,8 @@ class CarrefourBESpider(scrapy.Spider):
         "drive-2": CARREFOUR_SUPERMARKET,
         "Maxi": CARREFOUR_SUPERMARKET,
     }
-    user_agent = CHROME_LATEST
     custom_settings = {"ROBOTSTXT_OBEY": False}
+    requires_proxy = True  # Cloudflare blockage
 
     def parse(self, response):
         for data in response.json():
@@ -38,7 +37,7 @@ class CarrefourBESpider(scrapy.Spider):
             if not parse_brand_and_category_from_mapping(item, brand_slug, self.brands):
                 self.crawler.stats.inc_value(f"atp/carrefour_be/unknown_brand/{brand_slug}")
                 # Default to supermarket if brand match failed
-                apply_category(item, Categories.SHOP_SUPERMARKET)
+                apply_category(Categories.SHOP_SUPERMARKET, item)
 
             if brand_slug == "drive-2":
                 apply_yes_no(Extras.DRIVE_THROUGH, item, True)
@@ -48,8 +47,8 @@ class CarrefourBESpider(scrapy.Spider):
                 oh.add_range(
                     DAYS_FULL[index - 1], business_hours.get("openTimeFormat"), business_hours.get("closeTimeFormat")
                 )
+            item["opening_hours"] = oh
 
-            item["opening_hours"] = oh.as_opening_hours()
             item["website"] = "https://winkels.carrefour.be/nl/s/carrefour/{slug}/{id}".format(
                 slug=data.get("slug"), id=data.get("externalId")
             )

@@ -2,6 +2,7 @@ import re
 
 from scrapy.spiders import SitemapSpider
 
+from locations.categories import Categories, apply_category
 from locations.items import Feature
 
 
@@ -28,11 +29,11 @@ class PlannedParenthoodSpider(SitemapSpider):
             return
 
         properties = {
-            "street_address": response.xpath('//*[@itemprop="streetAddress"]/text()').extract_first(),
-            "city": response.xpath('//*[@itemprop="addressLocality"]/text()').extract_first(),
-            "state": response.xpath('//*[@itemprop="addressRegion"]/text()').extract_first(),
-            "postcode": response.xpath('//*[@itemprop="postalCode"]/text()').extract_first(),
-            "phone": response.xpath('//a[@itemprop="telephone"][@data-link]/text()').extract_first(),
+            "street_address": response.xpath('//*[@itemprop="streetAddress"]/text()').get(),
+            "city": response.xpath('//*[@itemprop="addressLocality"]/text()').get(),
+            "state": response.xpath('//*[@itemprop="addressRegion"]/text()').get(),
+            "postcode": response.xpath('//*[@itemprop="postalCode"]/text()').get(),
+            "phone": response.xpath('//a[@itemprop="telephone"][@data-link]/text()').get(),
             "ref": response.url,
             "website": response.url,
         }
@@ -42,4 +43,6 @@ class PlannedParenthoodSpider(SitemapSpider):
                 properties["lat"] = float(match.group(1))
                 properties["lon"] = float(match.group(2))
 
-        yield Feature(**properties)
+        item = Feature(**properties)
+        apply_category(Categories.CLINIC, item)
+        yield item

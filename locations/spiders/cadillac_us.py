@@ -1,8 +1,12 @@
-from scrapy import Request, Spider
+from typing import AsyncIterator
 
+from scrapy import Spider
+from scrapy.http import Request
+
+from locations.categories import Categories, apply_category
+from locations.dict_parser import DictParser
 from locations.geo import country_iseadgg_centroids
 from locations.hours import DAYS, OpeningHours
-from locations.items import Feature
 
 
 class CadillacUSSpider(Spider):
@@ -13,7 +17,7 @@ class CadillacUSSpider(Spider):
     }
     allowed_domains = ["cadillac.com"]
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         headers = {
             "clientapplicationid": "quantum",
             "locale": "en-US",
@@ -43,28 +47,37 @@ class CadillacUSSpider(Spider):
         self.crawler.stats.max_value("atp/geo_search/max_features_returned", len(locations))
 
         for data in locations:
-            item = Feature()
+            data.update(data.pop("address"))
+            item = DictParser.parse(data)
             item["ref"] = data.get("dealerCode")
             item["name"] = data.get("dealerName")
             item["website"] = data.get("dealerUrl")
             item["phone"] = data.get("generalContact", {}).get("phone1")
-            item["street_address"] = data.get("address", {}).get("addressLine1")
-            item["lat"] = data.get("geolocation", {}).get("latitude")
-            item["lon"] = data.get("geolocation", {}).get("longitude")
-            item["postcode"] = data.get("address", {}).get("postalCode")
-            item["city"] = data.get("address", {}).get("cityName")
-            item["state"] = data.get("address", {}).get("countrySubdivisionCode")
-            item["country"] = data.get("address", {}).get("countryIso")
-
-            oh = OpeningHours()
+            item["opening_hours"] = OpeningHours()
             for value in data.get("generalOpeningHour"):
                 for day in value.get("dayOfWeek"):
-                    oh.add_range(
+                    item["opening_hours"].add_range(
                         day=DAYS[day - 1],
                         open_time=value.get("openFrom"),
                         close_time=value.get("openTo"),
                         time_format="%I:%M %p",
                     )
-            item["opening_hours"] = oh.as_opening_hours()
 
-            yield item
+            departments = [dept.get("name") for dept in data.get("departments", [])]
+
+            sales_item = item.deepcopy()
+            sales_item["ref"] = "{}-sales".format(sales_item["ref"])
+            apply_category(Categories.SHOP_CAR, sales_item)
+            yield sales_item
+
+            if "Service" in departments:
+                service_item = item.deepcopy()
+                service_item["ref"] = "{}-service".format(service_item["ref"])
+                apply_category(Categories.SHOP_CAR_REPAIR, service_item)
+                yield service_item
+
+            if "Parts" in departments:
+                parts_item = item.deepcopy()
+                parts_item["ref"] = "{}-parts".format(parts_item["ref"])
+                apply_category(Categories.SHOP_CAR_PARTS, parts_item)
+                yield parts_item

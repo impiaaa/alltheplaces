@@ -1,8 +1,11 @@
+from typing import AsyncIterator
+
 from scrapy import Spider
 from scrapy.http import JsonRequest
 
 from locations.dict_parser import DictParser
 from locations.hours import OpeningHours
+from locations.pipelines.address_clean_up import merge_address_lines
 
 
 class CrownDecoratingCentresGBSpider(Spider):
@@ -10,8 +13,9 @@ class CrownDecoratingCentresGBSpider(Spider):
     item_attributes = {"brand": "Crown", "brand_wikidata": "Q122839963"}
     allowed_domains = ["www.crowndecoratingcentres.co.uk"]
     start_urls = ["https://www.crowndecoratingcentres.co.uk/api/sitecore/crowndecorating/stores/search"]
+    custom_settings = {"ROBOTSTXT_OBEY": False}
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for url in self.start_urls:
             yield JsonRequest(url)
 
@@ -20,8 +24,8 @@ class CrownDecoratingCentresGBSpider(Spider):
             item = DictParser.parse(location)
             item["ref"] = location["StoreCode"]
             item.pop("name", None)
-            item["street_address"] = ", ".join(
-                filter(None, map(str.strip, [location.get("Address1"), location.get("Address2")]))
+            item["street_address"] = merge_address_lines(
+                map(str.strip, [location.get("Address1"), location.get("Address2")])
             )
             item["website"] = "https://www.crowndecoratingcentres.co.uk" + location["Url"]
             hours_string = ""

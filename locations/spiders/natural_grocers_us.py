@@ -1,5 +1,6 @@
-from scrapy import Request
-from scrapy.http import Response
+from typing import AsyncIterator
+
+from scrapy.http import Request, Response
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import Spider
 
@@ -7,14 +8,13 @@ from locations.hours import OpeningHours, day_range, sanitise_day
 from locations.items import Feature
 
 
-# Paging links are added by js, so this can't currently be a CrawlSpider
 class NaturalGrocersUSSpider(Spider):
     name = "natural_grocers_us"
     item_attributes = {"brand": "Natural Grocers", "brand_wikidata": "Q17146520"}
     allowed_domains = ["naturalgrocers.com"]
     link_extractor = LinkExtractor(allow="/store/")
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         yield Request("https://www.naturalgrocers.com/store-directory?page=0", meta={"page": 0})
 
     def parse(self, response: Response, **kwargs):
@@ -57,4 +57,4 @@ class NaturalGrocersUSSpider(Spider):
             for day in days:
                 o.add_range(day, *hours.split("-"), "%I:%M %p")
 
-        return o.as_opening_hours()
+        return o

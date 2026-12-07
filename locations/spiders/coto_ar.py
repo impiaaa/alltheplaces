@@ -1,33 +1,40 @@
-import scrapy
+import json
+import re
+from typing import Iterable
 
+from scrapy.http import TextResponse
+
+from locations.categories import Categories, apply_category
 from locations.hours import DAYS, OpeningHours
 from locations.items import Feature
+from locations.json_blob_spider import JSONBlobSpider
 
 
-class CotoARSpider(scrapy.Spider):
+class CotoARSpider(JSONBlobSpider):
     name = "coto_ar"
     item_attributes = {"brand": "Coto", "brand_wikidata": "Q5175411"}
-    start_urls = ["http://www.coto.com.ar/mapassucursales/Sucursales/ListadoSucursalesPorDistancia.json.aspx"]
+    start_urls = ["https://www.coto.com.ar/sucursales/"]
 
-    def parse(self, response, **kwargs):
-        results = response.json()
-        for data in results["results"]:
-            opening_hours = OpeningHours()
-            for days, field in [(DAYS[0:4], "hor_lu_a_ju"), (["Fr"], "hor_vi"), (["Sa"], "hor_sa"), (["Su"], "hor_do")]:
-                if times := data.get(field):
-                    if times == "Cerrado":
-                        continue
-                    times_split = times.split(" a ")
-                    if len(times_split) == 2:
-                        opening_hours.add_days_range(days, times_split[0], times_split[1])
+    def extract_json(self, response: TextResponse) -> list[dict]:
+        regions = json.loads(re.search(r"SOURCE_DATA\s*=\s*(\[.*?\n\]);", response.text, re.S).group(1))
+        return [store for region in regions for store in region["rows"]]
 
-            yield Feature(
-                ref=data["id_suc"],
-                lat=data["latitud"],
-                lon=data["longitud"],
-                name="Coto " + data["desc_suc"],
-                country="AR",
-                phone=data["telefono"],
-                addr_full=data["direccion"],
-                opening_hours=opening_hours,
-            )
+    def post_process_item(self, item: Feature, response: TextResponse, feature: dict) -> Iterable[Feature]:
+        item["ref"] = feature["sucursal"]
+        item["branch"] = item.pop("name")
+
+        item["opening_hours"] = OpeningHours()
+        for days, hours in [
+            (DAYS[:4], feature["lunesAJueves"]),
+            (["Fr"], feature["viernes"]),
+            (["Sa"], feature["sabado"]),
+            (["Su"], feature["domingo"]),
+        ]:
+            for day in days:
+                if hours.upper() == "CERRADO":
+                    item["opening_hours"].set_closed(day)
+                else:
+                    item["opening_hours"].add_range(day, *hours.split(" a "))
+
+        apply_category(Categories.SHOP_SUPERMARKET, item)
+        yield item

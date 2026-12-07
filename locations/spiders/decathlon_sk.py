@@ -1,40 +1,40 @@
-from chompjs import parse_js_object
-from scrapy import Spider
+import json
+import re
+from typing import Iterable
+
+from scrapy.http import Response
 
 from locations.dict_parser import DictParser
-from locations.hours import DAYS, OpeningHours
-from locations.pipelines.address_clean_up import clean_address
+from locations.hours import OpeningHours
+from locations.items import Feature
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
 from locations.spiders.decathlon_fr import DecathlonFRSpider
 
 
-class DecathlonSKSpider(Spider):
+class DecathlonSKSpider(PlaywrightSpider):
     name = "decathlon_sk"
     item_attributes = DecathlonFRSpider.item_attributes
-    start_urls = ["https://www.decathlon.sk/content/24-filialen-decathlon"]
+    allowed_domains = ["www.decathlon.sk"]
+    start_urls = ["https://www.decathlon.sk/store-locator"]
+    custom_settings = DEFAULT_PLAYWRIGHT_SETTINGS
 
-    def parse(self, response):
-        js_blob = response.xpath('//script[contains(text(), ",stores=[{")]/text()').get()
-
-        js_blob_markers = (
-            js_blob.split(",store_marker=", 1)[1].split(",store_name=", 1)[0].replace('\\"', "'").replace("\\/", "/")
+    def parse(self, response: Response) -> Iterable[Feature]:
+        stores = json.loads(
+            re.search(
+                r"stores\":(\[.+\]),\"administrativeAreaLevels",
+                response.xpath('//*[contains(text(),"postalCode")]/text()').get().replace("\\", ""),
+            ).group(1)
         )
-        markers = parse_js_object(js_blob_markers, unicode_escape=True)
-        markers = {marker["store_number"]: marker for marker in markers}
-
-        js_blob_stores = js_blob.split(",stores=", 1)[1].split(",zoom=", 1)[0].replace('\\"', "'").replace("\\/", "/")
-        locations = parse_js_object(js_blob_stores, unicode_escape=True)
-
-        for location in locations:
-            location["hours"] = parse_js_object(location["hours"])
-            location["website"] = markers[location["store_number"]]["link"]
-            item = DictParser.parse(location)
-
-            item["ref"] = str(location["store_number"])
-            item["street_address"] = clean_address([location["address1"], location["address2"]])
-
-            item["opening_hours"] = OpeningHours()
-            for day_number, day_hours in enumerate(location["hours"]):
-                for time_range in day_hours:
-                    item["opening_hours"].add_range(DAYS[day_number], *time_range.split(" - "), "%H:%M")
-
+        for store in stores:
+            item = DictParser.parse(store)
+            item["branch"] = item.pop("name")
+            item["street_address"] = item.pop("street_address")
+            oh = OpeningHours()
+            for day_time in store.get("workingHours"):
+                day = day_time.get("day")
+                open_time = day_time.get("openHour")
+                close_time = day_time.get("closeHour")
+                oh.add_range(day, open_time, close_time)
+            item["opening_hours"] = oh
             yield item

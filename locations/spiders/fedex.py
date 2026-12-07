@@ -12,10 +12,11 @@ from locations.hours import OpeningHours, sanitise_day
 from locations.pipelines.address_clean_up import merge_address_lines
 from locations.settings import ITEM_PIPELINES
 
+FEDEX = {"brand": "FedEx", "brand_wikidata": "Q459477"}
+
 
 class FedexSpider(CrawlSpider):
     name = "fedex"
-    item_attributes = {"brand": "FedEx", "brand_wikidata": "Q459477"}
     CATEGORY_MAP = {
         "FedEx Air Freight Center": None,
         "FedEx Drop Box": Categories.POST_BOX,
@@ -24,16 +25,18 @@ class FedexSpider(CrawlSpider):
         "FedEx Self-Service Locker": Categories.PARCEL_LOCKER,
         "FedEx Office Print & Ship Center": Categories.SHOP_COPYSHOP,
         "FedEx Station": Categories.POST_DEPOT,
-        "FedEx OnSite": Categories.POST_PARTNER,
         "Centro de Envío FedEx": Categories.POST_OFFICE,
         "FedEx Ship Center": Categories.POST_OFFICE,
-        "FedEx Authorized ShipCenter": Categories.POST_PARTNER,
         "FedEx Office Ship Center": Categories.POST_OFFICE,
         "FedEx World Service Center": Categories.POST_OFFICE,
     }
     custom_settings = {  # Disable NSI matching
         "ITEM_PIPELINES": ITEM_PIPELINES
         | {"locations.pipelines.apply_nsi_categories.ApplyNSICategoriesPipeline": None},
+        # Added settings to prevent Cloudflare 403 bans
+        "DOWNLOAD_DELAY": 1.5,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 2,
+        "AUTOTHROTTLE_ENABLED": True,
     }
     start_urls = ["https://local.fedex.com/en"]
     rules = [
@@ -88,7 +91,7 @@ class FedexSpider(CrawlSpider):
             item["name"] = item["name"].split("(Permit to Enter)")[0].strip().replace("Centre", "Center")
 
             if "FedEx Express" in item["name"]:  # e.g. FedEx Express FR, FedEx Express Poland
-                item["name"] = item["brand"] = "FedEx Express"
+                item["name"] = "FedEx Express"
 
             if location_page_name := location_info.get(
                 "c_pagesName"
@@ -96,8 +99,17 @@ class FedexSpider(CrawlSpider):
                 if "FedEx at " in location_page_name:
                     item["located_in"] = location_page_name.split("FedEx at ")[1]
 
-            if category := self.CATEGORY_MAP.get(item["name"]):
-                apply_category(category, item)
+            if item["name"] in ["FedEx OnSite", "FedEx Authorized ShipCenter"]:
+                apply_category(Categories.GENERIC_POI, item)
+                item.set_tag("post_office", "post_partner")
+                item.set_tag("post_office:brand", FEDEX["brand"])
+                item.set_tag("post_office:brand:wikidata", FEDEX["brand_wikidata"])
+            else:
+                item.update(FEDEX)
+                if item["name"] == "FedEx Express":
+                    item["brand"] = "FedEx Express"
+                if category := self.CATEGORY_MAP.get(item["name"]):
+                    apply_category(category, item)
 
             item["opening_hours"] = OpeningHours()
             for rule in location_info.get("hours", {}).get("normalHours", []):

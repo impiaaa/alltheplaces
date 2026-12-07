@@ -19,6 +19,7 @@ class KauflandSpider(Spider):
         "https://filiale.kaufland.de/.klstorefinder.json": "https://filiale.kaufland.de/service/filiale/{}.html",
     }
     start_urls = website_formats.keys()
+    custom_settings = {"ROBOTSTXT_OBEY": False}
 
     def parse(self, response, **kwargs):
         for location in response.json():
@@ -32,12 +33,15 @@ class KauflandSpider(Spider):
             item["postcode"] = location["pc"]
             item["street_address"] = location["sn"]
             item["city"] = location["t"]
-            item["extras"]["start_date"] = location["opd"]
+            item["extras"]["start_date"] = location["opd"][:10]
 
             oh = OpeningHours()
             for rule in location["wod"]:
                 day, start_time, end_time = rule.split("|")
-                oh.add_range(day, start_time, end_time)
+                if start_time == "00:00" and end_time == "00:00":
+                    oh.set_closed(day)
+                else:
+                    oh.add_range(day, start_time, end_time)
             item["opening_hours"] = oh
 
             item["website"] = self.website_formats.get(response.url).format(location["friendlyUrl"])

@@ -1,50 +1,39 @@
-import re
+from typing import Iterable
 
-from scrapy.linkextractors import LinkExtractor
-from scrapy.spiders import CrawlSpider, Rule
+from scrapy import Request
+from scrapy.http import Response, TextResponse
+from scrapy.spiders import SitemapSpider
 
-from locations.hours import OpeningHours, day_range, sanitise_day
+from locations.categories import Categories, apply_category
+from locations.items import Feature, set_closed
 from locations.structured_data_spider import StructuredDataSpider
 
 
-class AvisSpider(CrawlSpider, StructuredDataSpider):
+class AvisSpider(SitemapSpider, StructuredDataSpider):
     name = "avis"
     item_attributes = {"brand": "Avis", "brand_wikidata": "Q791136"}
-    download_delay = 0.5
-    allowed_domains = ["avis.com"]
-    start_urls = [
-        "https://www.avis.com/en/locations/avisworldwide",
-        "https://www.avis.com/en/locations/me",  # Country ME not available on worldwide page
-    ]
-    rules = [
-        Rule(LinkExtractor(allow=r"/en/locations/\w{2}$", restrict_xpaths='//*[contains(@class,"world-wide-list")]')),
-        Rule(LinkExtractor(allow=r"/en/locations/\w{2}/[-\w]+$")),
-        Rule(LinkExtractor(allow=r"/en/locations/\w{2}/[-\w]+/[-\w]+$"), callback="parse_sd", follow=True),
-        Rule(LinkExtractor(allow=r"/en/locations/\w{2}/[-\w]+/[-\w]+/[-\w]+$"), callback="parse_sd"),
-    ]
-    search_for_image = False
-    search_for_facebook = False
-    search_for_twitter = False
+    sitemap_urls = ["https://www.avis.com/sitemap.xml"]
+    sitemap_rules = [(r"https://www.avis.com/en/locations/[^/]+/[^/]+/[^/]+/[^/]+(?:/[^/]+)?$", "parse_sd")]
+    wanted_types = ["AutoRental"]
+    drop_attributes = {"image", "twitter"}
 
-    def post_process_item(self, item, response, ld_data, **kwargs):
-        item["lat"] = response.xpath('//meta[@itemprop="latitude"]/@content').get()
-        item["lon"] = response.xpath('//meta[@itemprop="longitude"]/@content').get()
+    def _parse_sitemap(self, response: Response) -> Iterable[Request]:
+        for request in super()._parse_sitemap(response):
+            # Pages that return 5xx to Scrapy but work in a browser (likely bot detection)
+            request.meta["handle_httpstatus_list"] = [500, 502, 503]
+            # response already has data, so don't retry
+            request.meta["dont_retry"] = True
+            yield request
 
-        item["branch"] = item.pop("name").removeprefix("Avis ")
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
+        # Collect locationId as ref
+        item["ref"] = response.url.strip("/").split("#")[0].rsplit("/", 1)[-1]
+        item.pop("name", None)
+        item["branch"] = response.xpath('//*[@data-testid="location-list-view-item-heading"]/text()').get("").title()
+        if "Closed " in item["branch"].title():
+            item["branch"] = None
+            set_closed(item)
 
-        if hours := response.xpath('//meta[@itemprop="openingHours"]/@content').get():
-            item["opening_hours"] = OpeningHours()
-            for start_day, end_day, start_time, end_time in re.findall(
-                r"(\w{3})(?:\s-\s(\w{3}))?\s(\d+:\d\d\s[APM]+)\s-\s(\d+:\d\d\s[APM]+)",
-                hours,
-            ):
-                start_day = sanitise_day(start_day)
-                end_day = sanitise_day(end_day)
-                if not end_day:
-                    end_day = start_day
-                if start_day:
-                    item["opening_hours"].add_days_range(
-                        day_range(start_day, end_day), start_time, end_time, time_format="%I:%M %p"
-                    )
+        apply_category(Categories.CAR_RENTAL, item)
 
         yield item

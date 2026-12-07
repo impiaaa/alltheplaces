@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from locations.hours import (
     CLOSED_IT,
     DAYS,
@@ -9,6 +11,7 @@ from locations.hours import (
     DAYS_IT,
     DAYS_PL,
     DAYS_RU,
+    DAYS_UA,
     DELIMITERS_ES,
     DELIMITERS_IT,
     DELIMITERS_RU,
@@ -17,6 +20,7 @@ from locations.hours import (
     NAMED_TIMES_IT,
     NAMED_TIMES_RU,
     OpeningHours,
+    _normalise_hour_over_24,
     day_range,
     sanitise_day,
 )
@@ -41,6 +45,9 @@ def test_times():
     o = OpeningHours()
     o.add_range("Mo", time.strptime("07:00", "%H:%M"), time.strptime("17:00", "%H:%M"))
     o.add_range("Tu", "09:00", "19:00")
+    # Invalid ranges which should be ignored (single times, not ranges).
+    o.add_range("We", "00:00", "00:00")
+    o.add_range("Th", "15:55", "15:55")
 
     assert o.as_opening_hours() == "Mo 07:00-17:00; Tu 09:00-19:00"
 
@@ -90,7 +97,7 @@ def test_closed_tuesday():
     o.add_range("Sa", "07:00", "17:00")
     o.add_range("Su", "07:00", "17:00")
 
-    assert o.as_opening_hours() == "Mo 07:00-17:00; We-Su 07:00-17:00"
+    assert o.as_opening_hours() == "Mo,We-Su 07:00-17:00"
 
 
 def test_twentyfour_seven():
@@ -128,6 +135,147 @@ def test_multiple_times():
     assert o3.as_opening_hours() == "Tu 09:00-12:00,15:00-17:00"
 
 
+def test_simple_over_midnight():
+    o = OpeningHours()
+    o.add_range("Mo", "07:00", "02:00")
+    assert o.as_opening_hours() == "Mo 07:00-24:00; Tu 00:00-02:00"
+
+
+def test_hours_over_midnight_overide_closed_days_on_next_day():
+    o = OpeningHours()
+    o.add_range("Mo", "07:00", "02:00")
+    o.set_closed("Tu")
+    assert o.as_opening_hours() == "Mo 07:00-24:00; Tu 00:00-02:00"
+
+
+def test_hours_over_midnight_removed_when_start_day_set_to_closed():
+    o = OpeningHours()
+    o.add_range("Mo", "07:00", "02:00")
+    o.set_closed("Mo")
+    assert o.as_opening_hours() == "Mo closed"
+
+
+def test_over_midnight():
+    o = OpeningHours()
+    o.add_range("Mo", "07:00", "02:00")
+    o.add_range("Tu", "07:00", "02:00")
+    o.add_range("We", "07:00", "02:00")
+    o.add_range("Th", "07:00", "02:00")
+    o.add_range("Fr", "07:00", "02:00")
+    o.add_range("Sa", "07:00", "02:00")
+    o.add_range("Su", "05:00", "03:00")
+
+    assert (
+        o.as_opening_hours() == "Mo 00:00-03:00,07:00-24:00; Tu-Sa 00:00-02:00,07:00-24:00; Su 00:00-02:00,05:00-24:00"
+    )
+
+
+def test_over_24_close_hour():
+    o = OpeningHours()
+    o.add_range("Mo", "09:00", "25:00")
+    assert o.as_opening_hours() == "Mo 09:00-24:00; Tu 00:00-01:00"
+
+
+def test_over_24_open_next_day():
+    o = OpeningHours()
+    o.add_range("Mo", "25:00", "27:00")
+    assert o.as_opening_hours() == "Tu 01:00-03:00"
+
+
+def test_over_24_open_close_under_24():
+    o = OpeningHours()
+    o.add_range("Mo", "25:00", "6:00")
+    assert o.as_opening_hours() == "Tu 01:00-06:00"
+
+
+def test_normalise_hour_over_24_under_24():
+    assert _normalise_hour_over_24("09:00") == ("09:00", False)
+
+
+def test_normalise_hour_over_24_exact_24():
+    assert _normalise_hour_over_24("24:00") == ("00:00", True)
+
+
+def test_normalise_hour_over_24_over_24():
+    assert _normalise_hour_over_24("26:30") == ("02:30", True)
+
+
+def test_add_range_time_without_separator_raises():
+    o = OpeningHours()
+    with pytest.raises(ValueError):
+        o.add_range("Mo", "25", "26")
+
+
+def test_add_range_time_with_non_numeric_hour_raises():
+    o = OpeningHours()
+    with pytest.raises(ValueError):
+        o.add_range("Mo", "ab:00", "10:00")
+
+
+def test_add_range_accepts_several_time_formats():
+    o = OpeningHours()
+    formats = ["%I:%M%p", "%I:%M %p", "%I%p", "%I %p"]
+    o.add_range("Mo", "9am", "5:30 PM", time_format=formats)
+    o.add_range("Tu", "9 AM", "5pm", time_format=formats)
+    assert o.as_opening_hours() == "Mo 09:00-17:30; Tu 09:00-17:00"
+
+
+def test_add_range_single_time_format_does_not_fall_back():
+    o = OpeningHours()
+    with pytest.raises(ValueError):
+        o.add_range("Mo", "9am", "5pm", time_format="%I:%M%p")
+
+
+def test_add_range_no_matching_time_format_raises():
+    o = OpeningHours()
+    with pytest.raises(ValueError):
+        o.add_range("Mo", "9am", "5pm", time_format=["%H:%M", "%I:%M%p"])
+
+
+def test_till_midnight():
+    o = OpeningHours()
+    o.add_range("Mo", "11:00", "23:00")
+    o.add_range("Tu", "11:00", "23:00")
+    o.add_range("We", "11:00", "23:00")
+    o.add_range("Th", "11:00", "23:00")
+    o.add_range("Fr", "11:00", "24:00")
+    o.add_range("Sa", "11:00", "24:00")
+    o.add_range("Su", "11:00", "23:00")
+
+    assert o.as_opening_hours() == "Mo-Th,Su 11:00-23:00; Fr-Sa 11:00-24:00"
+
+
+def test_till_midnight_formatted_as_zero_hour():
+    o = OpeningHours()
+    o.add_range("Mo", "11:00", "0:00")
+
+    assert o.as_opening_hours() == "Mo 11:00-24:00"
+
+
+def test_till_midnight_formatted_as_twenty_four_hour():
+    o = OpeningHours()
+    o.add_range("Mo", "11:00", "24:00")
+
+    assert o.as_opening_hours() == "Mo 11:00-24:00"
+
+
+def test_till_midnight_formatted_in_other_unusual_formats():
+    o = OpeningHours()
+    o.add_range("Mo", "11:00:00", "00:00:00", time_format="%H:%M:%S")
+
+    assert o.as_opening_hours() == "Mo 11:00-24:00"
+
+    o = OpeningHours()
+    o.add_range("Mo", "11:00:00", "0:00:00", time_format="%H:%M:%S")
+
+    assert o.as_opening_hours() == "Mo 11:00-24:00"
+
+    o = OpeningHours()
+    o.add_range("Mo", "11:00:00", "24:00:00", time_format="%H:%M:%S")
+
+    assert o.as_opening_hours() == "Mo 11:00-24:00"
+
+
 def test_sanitise_days():
     assert sanitise_day("Mo") == "Mo"
     assert sanitise_day("Mon") == "Mo"
@@ -143,6 +291,9 @@ def test_sanitise_days():
     assert sanitise_day("Съб. ", DAYS_DE) is None
     assert sanitise_day("Mo", DAYS_DE) == "Mo"
     assert sanitise_day("Do", DAYS_DE) == "Th"
+    assert sanitise_day("пн", DAYS_UA) == "Mo"
+    assert sanitise_day("Нд.", DAYS_UA) == "Su"
+    assert sanitise_day("середа", DAYS_UA) == "We"
 
 
 def test_opening_hours_closed():
@@ -171,8 +322,12 @@ def test_add_ranges_from_string():
     assert o.as_opening_hours() == "Mo-Th 07:00-19:00; Fr 00:00-24:00; Sa-Su closed"
 
     o = OpeningHours()
+    o.add_ranges_from_string("Monday to Tuesday 0:45 AM to 11:45 PM")
+    assert o.as_opening_hours() == "Mo-Tu 00:45-23:45"
+
+    o = OpeningHours()
     o.add_ranges_from_string("Sunday to Thursday 0800-1400, Wed-Sat 1300-1800")
-    assert o.as_opening_hours() == "Mo-Tu 08:00-14:00; We-Th 08:00-14:00,13:00-18:00; Fr-Sa 13:00-18:00; Su 08:00-14:00"
+    assert o.as_opening_hours() == "Mo-Tu,Su 08:00-14:00; We-Th 08:00-14:00,13:00-18:00; Fr-Sa 13:00-18:00"
 
     o = OpeningHours()
     o.add_ranges_from_string("Monday - Sunday: 00:00 - 23:59")
@@ -185,6 +340,12 @@ def test_add_ranges_from_string():
     o = OpeningHours()
     o.add_ranges_from_string("Wed 2am-3am, 11am-1pm, 6pm-7pm, Thu midday-3:30pm 4:30pm-5:15pm")
     assert o.as_opening_hours() == "We 02:00-03:00,11:00-13:00,18:00-19:00; Th 12:00-15:30,16:30-17:15"
+
+    o = OpeningHours()
+    o.add_ranges_from_string(
+        "MON-THU: 8:00 - 8:00 PM FRI: 8:00 AM - 10:00 PM SAT: 9:00 AM - 10:00 PM SUN: 9:00 AM - 8:00 PM"
+    )
+    assert o.as_opening_hours() == "Mo-Th 08:00-20:00; Fr 08:00-22:00; Sa 09:00-22:00; Su 09:00-20:00"
 
     o = OpeningHours()
     o.add_ranges_from_string(
@@ -231,7 +392,7 @@ def test_add_ranges_from_string():
         NAMED_TIMES_RU,
         DELIMITERS_RU,
     )
-    assert o.as_opening_hours() == "Mo-Fr 10:00-21:00; Sa 10:00-20:00; Su 10:00-21:00"
+    assert o.as_opening_hours() == "Mo-Fr,Su 10:00-21:00; Sa 10:00-20:00"
 
     o = OpeningHours()
     o.add_ranges_from_string(
@@ -306,3 +467,12 @@ def test_oh_as_bool():
     o = OpeningHours()
     o.set_closed("Mo")
     assert o
+
+
+def test_alternating_days_are_grouped():
+    o = OpeningHours()
+    for day in ["Mo", "We", "Fr"]:
+        o.add_range(day, "08:00", "12:00")
+        o.add_range(day, "12:30", "15:30")
+    o.set_closed(["Tu", "Th", "Sa", "Su"])
+    assert o.as_opening_hours() == "Mo,We,Fr 08:00-12:00,12:30-15:30; Tu,Th,Sa-Su closed"

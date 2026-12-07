@@ -1,11 +1,12 @@
 import re
 from copy import deepcopy
 from typing import Iterable
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 from scrapy import Request
 from scrapy.spiders import SitemapSpider
 from scrapy.spiders.sitemap import iterloc
+from scrapy.utils.httpobj import urlparse_cached
 from scrapy.utils.sitemap import Sitemap
 
 from locations.categories import Categories, apply_category
@@ -28,7 +29,7 @@ BRANDS = {
     "https://www.kingsoopers.com/": {"brand": "King Soopers", "brand_wikidata": "Q6412065"},
     "https://www.kroger.com/": {"brand": "Kroger", "brand_wikidata": "Q153417"},
     "https://www.marianos.com/": {"brand": "Mariano's Fresh Market", "brand_wikidata": "Q55622168"},
-    "https://www.metromarket.net/": {"brand": "Metro Market", "brand_wikidata": "Q7371288"},
+    "https://www.metromarket.net/": {"brand": "Metro Market"},
     "https://www.pay-less.com/": {"brand": "Pay Less", "brand_wikidata": "Q7156587"},
     "https://www.picknsave.com/": {"brand": "Pick 'n Save", "brand_wikidata": "Q7371288"},
     "https://www.qfc.com/": {"brand": "QFC", "brand_wikidata": "Q7265425"},
@@ -40,10 +41,9 @@ BRANDS = {
 class KrogerUSSpider(SitemapSpider):
     name = "kroger_us"
     sitemap_urls = [f"{brand}storelocator-sitemap.xml" for brand in BRANDS.keys()]
-    custom_settings = {"AUTOTHROTTLE_ENABLED": True}
+    custom_settings = {"AUTOTHROTTLE_ENABLED": True, "USER_AGENT": FIREFOX_LATEST}
     url_re = re.compile(r"/(\d{3})/(\d{5})$")
     requires_proxy = True
-    user_agent = FIREFOX_LATEST
 
     departments = {
         "09": Categories.PHARMACY,
@@ -51,7 +51,7 @@ class KrogerUSSpider(SitemapSpider):
     }
 
     def _parse_sitemap(self, response):
-        brand_domain = urlparse(response.url).hostname
+        brand_domain = urlparse_cached(response).hostname
 
         location_ids = []
         for url in iterloc(Sitemap(self._get_sitemap_body(response))):

@@ -1,7 +1,9 @@
-from scrapy import Spider
-from scrapy.http import JsonRequest
+from typing import Any, AsyncIterator
 
-from locations.categories import Categories
+from scrapy import Spider
+from scrapy.http import JsonRequest, Response
+
+from locations.categories import Categories, apply_category
 from locations.country_utils import CountryUtils
 from locations.dict_parser import DictParser
 from locations.hours import DAYS_FULL, OpeningHours
@@ -9,17 +11,9 @@ from locations.hours import DAYS_FULL, OpeningHours
 
 class CostaCoffeeSpider(Spider):
     name = "costa_coffee"
-    COSTA = {"brand": "Costa Coffee", "brand_wikidata": "Q608845", "extras": Categories.COFFEE_SHOP.value}
-    COSTA_EXPRESS = {
-        "brand": "Costa Express",
-        "brand_wikidata": "Q113556385",
-        "extras": Categories.VENDING_MACHINE_COFFEE.value,
-    }
-    SMART_CAFE = {
-        "brand": "Smart Café",
-        "brand_wikidata": "Q117448428",
-        "extras": Categories.VENDING_MACHINE_COFFEE.value,
-    }
+    COSTA = {"brand": "Costa Coffee", "brand_wikidata": "Q608845"}
+    COSTA_EXPRESS = {"brand": "Costa Express", "brand_wikidata": "Q113556385"}
+    SMART_CAFE = {"brand": "Smart Café", "brand_wikidata": "Q117448428"}
     start_urls = [
         # "https://bg.costacoffee.com/",
         "https://www.costa-coffee.be/api/cf/?content_type=storeLocatorStore",
@@ -56,31 +50,32 @@ class CostaCoffeeSpider(Spider):
 
     # Unfortunately each country has their own "types"
     store_types = {
-        "Airport": COSTA,
+        "Airport": (COSTA, Categories.COFFEE_SHOP),
         "Briggo": None,  # Unknown, only 1
-        "COFFEEMAKER": {"brand": "Costa Coffee", "extras": Categories.VENDING_MACHINE_COFFEE.value},
-        "COSTA EXPRESS": COSTA_EXPRESS,
+        "COFFEEMAKER": ({"brand": "Costa Coffee"}, Categories.VENDING_MACHINE),
+        "COSTA EXPRESS": (COSTA_EXPRESS, Categories.VENDING_MACHINE),
         "COSTA PARTNER": None,  # Third party
-        "COSTA STORE": COSTA,
-        "City": COSTA,
-        "Corporate": COSTA,
+        "COSTA STORE": (COSTA, Categories.COFFEE_SHOP),
+        "City": (COSTA, Categories.COFFEE_SHOP),
+        "Corporate": (COSTA, Categories.COFFEE_SHOP),
         "Costa Proud to Serve": None,  # Third party
-        "Hospital": COSTA,
-        "Mall": COSTA,
-        "Marlow": COSTA,
+        "Hospital": (COSTA, Categories.COFFEE_SHOP),
+        "Mall": (COSTA, Categories.COFFEE_SHOP),
+        "Marlow": (COSTA, Categories.COFFEE_SHOP),
         "Proud to Serve": None,  # Third party
-        "Smart Café": SMART_CAFE,
-        "Store": COSTA,
+        "Smart Café": (SMART_CAFE, Categories.VENDING_MACHINE),
+        "Store": (COSTA, Categories.COFFEE_SHOP),
     }
+    custom_settings = {"ROBOTSTXT_OBEY": False}
 
     def __init__(self):
         self.country_utils = CountryUtils()
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for url in self.start_urls:
-            yield JsonRequest(url=f"{url}&limit={self.page_size}")
+            yield JsonRequest(url=f"{url}&limit={self.page_size}", cb_kwargs={"url": url})
 
-    def parse(self, response):
+    def parse(self, response: Response, url: str, **kwargs: Any) -> Any:
         entries = {}
         for entry in response.json()["includes"]["Entry"]:
             entries[entry["sys"]["id"]] = entry["fields"]["name"]
@@ -106,14 +101,15 @@ class CostaCoffeeSpider(Spider):
                 elif open_time and close_time:
                     item["opening_hours"].add_range(day_name, open_time, close_time)
 
-            store_type = entries[location["fields"]["storeType"]["sys"]["id"]]
+            store_type = entries.get(location["fields"]["storeType"]["sys"]["id"])
 
             if brand := self.store_types.get(store_type):
-                item.update(brand)
+                item.update(brand[0])
+                apply_category(brand[1], item)
                 yield item  # Only return know types
             else:
                 self.crawler.stats.inc_value(f"atp/{self.name}/{store_type}/")
 
-        offset = response.json()["skip"]
-        if offset + response.json()["limit"] < response.json()["total"]:
-            yield JsonRequest(url=f"{response.request.url}&limit={self.page_size}&offset={offset}")
+        skip = response.json()["skip"] + response.json()["limit"]
+        if skip < response.json()["total"]:
+            yield JsonRequest(url=f"{url}&limit={self.page_size}&skip={skip}", cb_kwargs={"url": url})

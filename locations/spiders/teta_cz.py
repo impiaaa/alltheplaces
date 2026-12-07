@@ -1,37 +1,43 @@
+from typing import Any
+
+from scrapy.http import Response
 from scrapy.spiders import SitemapSpider
 
 from locations.categories import Categories, apply_category
+from locations.google_url import extract_google_position
 from locations.hours import DAYS_CZ, OpeningHours, sanitise_day
 from locations.items import Feature
+from locations.structured_data_spider import extract_email, extract_phone
 
 
 class TetaCZSpider(SitemapSpider):
     name = "teta_cz"
     item_attributes = {"brand": "Teta", "brand_wikidata": "Q20860823"}
-    sitemap_urls = ["https://www.tetadrogerie.cz/sitemap"]
-    sitemap_rules = [(r"/prodejny/", "parse")]
+    sitemap_urls = ["https://www.tetadrogerie.cz/sitemap_index.xml"]
+    sitemap_rules = [(r"/prodejny/\d+$", "parse")]
 
-    def parse(self, response, **kwargs):
-        result = response
+    def parse(self, response: Response, **kwargs: Any) -> Any:
         item = Feature()
-        item["lat"] = result.xpath("//*[@class = 'j-map-center-lat']/@value").get()
-        item["lon"] = result.xpath("//*[@class = 'j-map-center-lng']/@value").get()
-        item["phone"] = result.xpath("//*[@class = 'sx-store-detail-phone']//strong/text()").get()
-        item["email"] = result.xpath("//*[@class = 'sx-store-detail-email']/text()").get()
+        item["addr_full"] = response.xpath("//h1/text()").get().strip()
         item["website"] = item["ref"] = response.url
-        item["addr_full"] = result.xpath("//*[@class = 'CMSBreadCrumbsCurrentItem']/text()").get().strip()
+
+        extract_google_position(item, response)
+        extract_email(item, response)
+        extract_phone(item, response.xpath('//div[@class="c-store-detail"]'))
+
+        days = {}
+        for rule in response.xpath('//ul[contains(@class, "c-store-detail__main-opening-times")]/li'):
+            if day := sanitise_day(rule.xpath("./span[1]/text()").get(), DAYS_CZ):
+                days.setdefault(day, rule.xpath('normalize-space(.//div[contains(@class, "c-hours__time")])').get())
+
         oh = OpeningHours()
-
-        for rule in response.xpath(r'//*[@class = "sx-store-detail-opening-table"]//tr'):
-            day = sanitise_day(rule.xpath(r"./td[1]/text()").get(), DAYS_CZ)
-            time = rule.xpath(r"./td[2]/text()").get()
-
-            if (time == "Zavřeno") or (day is None):
-                continue
-
-            for period in time.split(","):
-                open_time, close_time = period.split("-")
-                oh.add_range(day, open_time.strip(), close_time.strip())
+        for day, time in days.items():
+            if time == "Zavřeno":
+                oh.set_closed(day)
+            else:
+                for period in time.split(","):
+                    open_time, close_time = period.split("-")
+                    oh.add_range(day, open_time.strip(), close_time.strip())
 
         item["opening_hours"] = oh
 

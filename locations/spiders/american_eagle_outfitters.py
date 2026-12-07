@@ -1,16 +1,30 @@
-from scrapy.spiders import SitemapSpider
+from urllib.parse import urljoin
 
-from locations.structured_data_spider import StructuredDataSpider
+from locations.categories import Categories, apply_category
+from locations.items import Feature
+from locations.storefinders.yext import YextSpider
 
 
-class AmericanEagleOutfittersSpider(SitemapSpider, StructuredDataSpider):
+class AmericanEagleOutfittersSpider(YextSpider):
     name = "american_eagle_outfitters"
-    item_attributes = {"brand": "American Eagle Outfitters", "brand_wikidata": "Q2842931"}
-    sitemap_urls = ["https://stores.aeostores.com/sitemap.xml"]
-    sitemap_rules = [("", "parse_sd")]
-    custom_settings = {"ROBOTSTXT_OBEY": False}
-    drop_attributes = {"image"}
+    AMERICAN_EAGLE = {"brand": "American Eagle Outfitters", "brand_wikidata": "Q2842931"}
+    AERIE = {"brand": "Aerie", "brand_wikidata": "Q25351619"}
+    api_key = "90d8e45747b6a14476d8f1a327f692fe"
+    drop_attributes = {"image", "twitter"}
 
-    def post_process_item(self, item, response, ld_data, **kwargs):
-        item["brand"] = response.xpath('//*[@class="LocationName-brand"]/text()').get()
+    def parse_item(self, item: Feature, location: dict, **kwargs):
+        item["website"] = urljoin("https://storelocations.ae.com/", location.get("slug", ""))
+        if "OFFLINE" in item["name"]:
+            item["name"] = "OFFLINE By Aerie"
+            item.update(self.AERIE)
+        elif item["name"].startswith("Aerie"):
+            item.update(self.AERIE)
+        elif item["name"].startswith("Todd Snyder"):
+            item["brand"] = "Todd Snyder"
+        elif "American Eagle" in item["name"]:
+            item["name"] = None
+            item.update(self.AMERICAN_EAGLE)
+        else:  # Unsubscribed + AEO Distribution Center + Test stores
+            return
+        apply_category(Categories.SHOP_CLOTHES, item)
         yield item
