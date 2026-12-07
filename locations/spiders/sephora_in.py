@@ -17,6 +17,7 @@ class SephoraINSpider(SitemapSpider):
     custom_settings = {"USER_AGENT": BROWSER_DEFAULT}
     sitemap_urls = ["https://sephora.in/sitemap/pages.sitemap.xml"]
     sitemap_rules = [("/page/sephora-", "parse")]
+    requires_proxy = True
 
     def parse(self, response: Response, **kwargs: Any) -> Any:
         name = response.xpath('//div[contains(@class, "store-details-item-bold")]/text()').get()
@@ -28,7 +29,6 @@ class SephoraINSpider(SitemapSpider):
         branch = name.removeprefix("Sephora-").removeprefix("Sephora ").strip().strip("- ")
         item["branch"] = branch
         item["website"] = response.url
-        item["country"] = "IN"
 
         addr_text = response.xpath(
             '//div[contains(@class, "store-details-item")][contains(text(), "Address")]/text()'
