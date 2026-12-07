@@ -8,7 +8,7 @@ from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 
 BRANDS = {
-    "BNP Paribas Bank Polska": ("BNP Paribas Bank Polska", "Q20744004"),
+    "BNP Paribas Bank Polska": ("BNP Paribas", "Q499707"),
     "Euronet": ("Euronet", "Q5412010"),
     "Planet Cash": ("Planet Cash", "Q117744569"),
 }
@@ -42,7 +42,7 @@ class BnpParibasBankPLSpider(scrapy.Spider):
                 start_time, end_time = times.split("-")
                 oh.add_range(DAYS[int(day) - 2], start_time, end_time)
 
-            item["opening_hours"] = oh.as_opening_hours()
+            item["opening_hours"] = oh
             apply_category(Categories.BANK, item)
             yield item
 

@@ -44,6 +44,7 @@ COUNTRYCODE_COMPONENTS = {
     "EU",
     "FI",
     "FJ",
+    "FO",
     "FR",
     "GA",
     "GB",
@@ -62,6 +63,7 @@ COUNTRYCODE_COMPONENTS = {
     "IL",
     "IM",
     "IN",
+    "IS",
     "IT",
     "JE",
     "JM",
@@ -82,6 +84,7 @@ COUNTRYCODE_COMPONENTS = {
     "LU",
     "LV",
     "MA",
+    "MD",
     "ME",
     "MK",
     "MN",
@@ -126,6 +129,7 @@ COUNTRYCODE_COMPONENTS = {
     "TW",
     "TZ",
     "UA",
+    "UG",
     "US",
     "UY",
     "UZ",
@@ -244,7 +248,8 @@ def check_file(file_path: Path) -> Tuple[Path, List[str]]:
                 if isinstance(item, ast.Assign):
                     for target in item.targets:
                         if isinstance(target, ast.Name) and target.id == "name":
-                            spider_name = item.value.value
+                            if isinstance(item.value, ast.Constant):
+                                spider_name = item.value.value
                             break
                     if spider_name:
                         break

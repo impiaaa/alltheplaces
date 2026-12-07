@@ -11,13 +11,13 @@ class UnitedEnergyAUSpider(RosettaAPRSpider):
     start_urls = ["https://dapr.unitedenergy.com.au/"]
     data_files = [
         RosettaAPRDataFile(
-            url="https://content.rosettaanalytics.com.au/united_energy_layers_serve2/United_Energy_Zone_Substations.geojson",
+            url="https://content.rosettaanalytics.com.au/united_energy_layers_serve3/United_Energy_Zone_Substations.geojson",
             file_type="geojson",
             encrypted=True,
             callback_function_name="parse_zone_substations",
         ),
         RosettaAPRDataFile(
-            url="https://content.rosettaanalytics.com.au/united_energy_layers_serve2/United_Energy_Distribution_Substations.geojson",
+            url="https://content.rosettaanalytics.com.au/united_energy_layers_serve3/United_Energy_Distribution_Substations.geojson",
             file_type="geojson",
             encrypted=True,
             callback_function_name="parse_transformers",

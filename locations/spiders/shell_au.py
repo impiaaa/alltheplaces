@@ -1,9 +1,10 @@
+import re
 from typing import Iterable
 
 from scrapy.http import Response
 
 from locations.categories import Categories, Extras, Fuel, FuelCards, apply_category, apply_yes_no
-from locations.hours import DAYS_3_LETTERS, OpeningHours
+from locations.hours import OpeningHours
 from locations.items import Feature
 from locations.spiders.otr_au import OtrAUSpider
 from locations.spiders.shell import ShellSpider
@@ -11,10 +12,32 @@ from locations.spiders.tesco_gb import set_located_in
 from locations.storefinders.mapdata_services import MapDataServicesSpider
 
 SHOP_BRANDS = {
+    "Dunnings": {"brand": "Dunnings"},
+    "Eagle Group": None,
+    "Maranos": None,
+    "NightOwl": None,
+    "NorthCoast": None,
+    "OTR": OtrAUSpider.item_attributes,
+    "OilsPlus": None,
+    "Perrys": None,
     "Reddy Express": {"brand": "Reddy Express", "brand_wikidata": "Q5144653"},
-    "Coles Express": {},
-    "Otr": OtrAUSpider.item_attributes,
+    "Store24": None,
+    "Sunraysia": None,
+    "TAS Petroleum": None,
+    "Urbanista": None,
 }
+# Day prefixes of the "<day>_opening" and "<day>_closing" fields in the source data.
+DAYS = {"mon", "tues", "wed", "thurs", "fri", "sat", "sun"}
+
+
+def clean_time(value: str | None) -> str | None:
+    """Normalise a malformed time ("0430", "05;00") to HH:MM; None when unreadable or out of range."""
+    match = re.fullmatch(r"(\d{1,2})[:;]?(\d{2})", (value or "").strip())
+    if match and int(match.group(1)) <= 24 and int(match.group(2)) < 60:
+        return f"{match.group(1)}:{match.group(2)}"
+    return None
+
+
 FUEL_BRANDS = {
     "Advantage": None,
     "Ampol": None,
@@ -32,27 +55,23 @@ class ShellAUSpider(MapDataServicesSpider):
     api_brand_name = "SHE_FuelLocations"
     api_key = "KYAmqfaKFEsYWtweMcoqStasRlCoipBukIAt3gSb"
     api_filter = '(shell_card_accepted = 1) AND (Status = "Temp Closure" OR Status = "Open")'
+    no_refs = True
 
     def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
         if not FUEL_BRANDS.get(feature["forecourt_brand"]):
             return
 
-        item["ref"] = feature.get("uuid")
         item["street_address"] = item.pop("street", None)
 
         if feature.get("retail_shop") == "1":
             shop = item.deepcopy()
-            shop["ref"] = "{}-shop".format(shop["ref"])
+            shop["name"] = None
             set_located_in(FUEL_BRANDS[feature["forecourt_brand"]], shop)
 
             apply_category(Categories.SHOP_CONVENIENCE, shop)
 
-            name = shop.pop("name").removeprefix(feature["forecourt_brand"]).strip()
-            for shop_brand in SHOP_BRANDS.keys():
-                if name.startswith(shop_brand):
-                    shop["branch"] = name.removeprefix(shop_brand).strip()
-                    shop.update(SHOP_BRANDS[shop_brand])
-                    break
+            if brand := SHOP_BRANDS.get(feature["shop_brand"]):
+                shop.update(brand)
 
             yield shop
 
@@ -63,10 +82,14 @@ class ShellAUSpider(MapDataServicesSpider):
         if feature.get("open_24_hours") == "1":
             item["opening_hours"] = "24/7"
         else:
-            for day in DAYS_3_LETTERS:
-                item["opening_hours"].add_range(
-                    day, feature.get("{}_opening".format(day)), feature.get("{}_closing".format(day))
-                )
+            has_hours = any(feature.get(f"{prefix}_opening") for prefix in DAYS)
+            for day in DAYS:
+                opening, closing = feature.get(f"{day}_opening"), feature.get(f"{day}_closing")
+                if has_hours and not opening and not closing:
+                    # A blank day on a site whose other days have hours is a closed day (mostly Sundays).
+                    item["opening_hours"].set_closed(day)
+                elif (open_time := clean_time(opening)) and (close_time := clean_time(closing)):
+                    item["opening_hours"].add_range(day, open_time, close_time)
 
         apply_yes_no(Fuel.E10, item, feature.get("unleaded_e10") == "1", "unleaded_e10" not in feature)
         apply_yes_no(Fuel.OCTANE_91, item, feature.get("unleaded_91") == "1" or feature.get("unleaded_91_la") == "1")

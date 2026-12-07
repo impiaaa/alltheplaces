@@ -28,10 +28,12 @@ class WaterstonesSpider(CrawlSpider):
         except IndexError:
             # No bookshop
             return
+        branch, name = self.get_meta_property(response, "og:title").split(" | ")
 
         properties = {
             "ref": ref,
-            "name": self.get_meta_property(response, "og:title"),
+            "name": name,
+            "branch": branch.replace("Bookshop in ", ""),
             "street_address": self.get_meta_property(response, "business:contact_data:street_address"),
             "city": self.get_meta_property(response, "business:contact_data:locality"),
             "postcode": self.get_meta_property(response, "business:contact_data:postal_code"),
@@ -51,13 +53,13 @@ class WaterstonesSpider(CrawlSpider):
         yield Feature(**properties)
 
     def get_meta_property(self, response, property):
-        return response.xpath(f'//meta[@property="{property}"]/@content').extract_first()
+        return response.xpath(f'//meta[@property="{property}"]/@content').get()
 
     def get_opening_hours(self, response):
         try:
-            days = response.xpath('//meta[@property="business:hours:day"]/@content').extract()
-            starts = response.xpath('//meta[@property="business:hours:start"]/@content').extract()
-            ends = response.xpath('//meta[@property="business:hours:end"]/@content').extract()
+            days = response.xpath('//meta[@property="business:hours:day"]/@content').getall()
+            starts = response.xpath('//meta[@property="business:hours:start"]/@content').getall()
+            ends = response.xpath('//meta[@property="business:hours:end"]/@content').getall()
             o = OpeningHours()
             for i in range(len(days)):
                 day = days[i][0].upper() + days[i][1]
@@ -65,7 +67,7 @@ class WaterstonesSpider(CrawlSpider):
                 end = ends[i].replace(".", ":")
                 if day and start and end:
                     o.add_range(day, start, end)
-            return o.as_opening_hours()
+            return o
         except IndexError:
             # No opening hours provided
             pass

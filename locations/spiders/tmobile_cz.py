@@ -1,8 +1,11 @@
 import json
 import re
+from typing import Iterable
 
-from locations.categories import Categories
-from locations.hours import DAYS_CZ, OpeningHours
+from scrapy.http import TextResponse
+
+from locations.categories import Categories, apply_category
+from locations.items import Feature
 from locations.json_blob_spider import JSONBlobSpider
 
 
@@ -10,7 +13,7 @@ class TmobileCZSpider(JSONBlobSpider):
     name = "tmobile_cz"
     allowed_domains = ["coveragemap-tmcz.position.cz"]
     start_urls = ["https://coveragemap-tmcz.position.cz/map.php?M=ngMapWin1&W=1600&H=1200&EL=TMCZ:Store&lang=cz"]
-    item_attributes = {"brand": "T-Mobile", "brand_wikidata": "Q327634", "extras": Categories.SHOP_MOBILE_PHONE.value}
+    item_attributes = {"brand": "T-Mobile", "brand_wikidata": "Q327634"}
 
     def extract_json(self, response):
         p = re.compile(r"new AO\(([a-z0-9., ';-]+{[^}]+})\)")
@@ -31,9 +34,6 @@ class TmobileCZSpider(JSONBlobSpider):
         feature["city"] = feature["a_city"]
         feature["postcode"] = feature["a_psc"]
 
-    def post_process_item(self, item, response, feature: dict):
-        oh = OpeningHours()
-        for hrs in feature["openinghrs"]:
-            oh.add_ranges_from_string(hrs, DAYS_CZ)
-        item["opening_hours"] = oh
+    def post_process_item(self, item: Feature, response: TextResponse, feature: dict) -> Iterable[Feature]:
+        apply_category(Categories.SHOP_MOBILE_PHONE, item)
         yield item

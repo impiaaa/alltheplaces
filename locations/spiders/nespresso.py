@@ -1,15 +1,25 @@
-import scrapy
+import re
+from typing import AsyncIterator
+
+from scrapy import Spider
+from scrapy.http import Request
 
 from locations.geo import city_locations
 from locations.items import Feature
 
 
-class NespressoSpider(scrapy.Spider):
+class NespressoSpider(Spider):
     name = "nespresso"
     allowed_domains = ["nespresso.com"]
     item_attributes = {"brand": "Nespresso", "brand_wikidata": "Q301301"}
 
-    def start_requests(self):
+    @staticmethod
+    def is_placeholder_phone(phone: str) -> bool:
+        # Nespresso's API returns the same placeholder for every French store
+        return len(re.sub(r"\D", "", phone).rstrip("0")) <= 3
+
+    async def start(self) -> AsyncIterator[Request]:
+
         countries = [
             "AD",
             "AE",
@@ -81,7 +91,7 @@ class NespressoSpider(scrapy.Spider):
             for city in city_locations(country, 1000000):
                 lat, lon = city["latitude"], city["longitude"]
                 url = base_url.format(lat=lat, lon=lon)
-                yield scrapy.Request(url, callback=self.parse)
+                yield Request(url, callback=self.parse)
 
     def parse(self, response):
         stores = response.json()
@@ -95,7 +105,9 @@ class NespressoSpider(scrapy.Spider):
                 "postcode": store["point_of_interest"]["address"]["postal_code"],
                 "lat": store["position"]["latitude"],
                 "lon": store["position"]["longitude"],
-                "phone": store["point_of_interest"]["phone"],
             }
+
+            if (phone := store["point_of_interest"].get("phone")) and not self.is_placeholder_phone(phone):
+                properties["phone"] = phone
 
             yield Feature(**properties)

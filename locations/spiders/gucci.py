@@ -1,33 +1,32 @@
-from typing import Any
+from typing import Iterable
 
-from scrapy import Request, Spider
-from scrapy.http import Response
+from scrapy.http import TextResponse
+from scrapy.spiders import SitemapSpider
 
-from locations.dict_parser import DictParser
-from locations.user_agents import FIREFOX_LATEST
+from locations.categories import Categories, apply_category
+from locations.google_url import extract_google_position
+from locations.items import Feature
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
+from locations.structured_data_spider import StructuredDataSpider
+from locations.user_agents import BROWSER_DEFAULT
 
 
-class GucciSpider(Spider):
+class GucciSpider(SitemapSpider, StructuredDataSpider, PlaywrightSpider):
     name = "gucci"
     item_attributes = {"brand": "Gucci", "brand_wikidata": "Q178516"}
-    custom_settings = {"ROBOTSTXT_OBEY": False}
-    user_agent = FIREFOX_LATEST
+    sitemap_urls = ["https://www.gucci.com/robots.txt"]
+    sitemap_follow = ["sitemap/STORE"]
+    sitemap_rules = [(r"https://www.gucci.com/\w+/en_\w+|\w+/store/[a-z-0-9]+", "parse_sd")]
+    custom_settings = DEFAULT_PLAYWRIGHT_SETTINGS | {
+        "USER_AGENT": BROWSER_DEFAULT,
+        "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 180 * 1000,
+        "CONCURRENT_REQUESTS": 1,
+    }
+    drop_attributes = {"image", "twitter"}
 
-    def start_requests(self):
-        yield Request(
-            url="https://www.gucci.com/int/en/store/all?south=-90&west=-180&north=90&east=180&latitude=0&longitude=0",
-            headers={"Referer": "https://www.gucci.com/int/en/store?store-search=&search-cat=store-locator"},
-        )
-
-    def parse(self, response: Response, **kwargs: Any) -> Any:
-        for location in response.json()["features"]:
-            if location["properties"]["active"] is not True:
-                continue
-            item = DictParser.parse(location["properties"])
-            item["website"] = "https://www.gucci.com/int/en{}".format(item["website"])
-            item["ref"] = location["properties"]["storeCode"]
-            item["street_address"] = location["properties"]["address"]["location"]
-            item["phone"] = location["properties"]["address"]["phone"]
-            self.crawler.stats.inc_value("z/type/{}".format(location["properties"]["type"]))
-
-            yield item
+    def post_process_item(self, item: Feature, response: TextResponse, ld_data: dict, **kwargs) -> Iterable[Feature]:
+        item["branch"] = item.pop("name")
+        extract_google_position(item, response)
+        apply_category(Categories.SHOP_CLOTHES, item)
+        yield item

@@ -1,25 +1,34 @@
+from typing import AsyncIterator
+
 from scrapy import Spider
 from scrapy.http import JsonRequest
 
-from locations.categories import Categories, Extras, apply_yes_no
+from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.hours import OpeningHours
 from locations.items import Feature
 
 
 class RedRoosterAUSpider(Spider):
     name = "red_rooster_au"
-    item_attributes = {"brand": "Red Rooster", "brand_wikidata": "Q376466", "extras": Categories.FAST_FOOD.value}
-    start_urls = ["https://content-acl.redrooster.com.au/all_stores.json"]
-    allowed_domains = ["content-acl.redrooster.com.au"]
+    item_attributes = {"brand": "Red Rooster", "brand_wikidata": "Q376466"}
+    start_urls = ["https://d3c377j0gjsips.cloudfront.net/rr_all_store_sync.json"]
+    allowed_domains = ["d3c377j0gjsips.cloudfront.net"]
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for url in self.start_urls:
             yield JsonRequest(url=url)
 
     def parse(self, response):
         for location in response.json()["data"]:
-            if location["attributes"]["isEnabledForTrading"] is not True:
-                # Ignore closed locations.
+            attributes = location["attributes"]
+            if attributes.get("isEnabled") is False or attributes.get("isEnabledForTrading") is not True:
+                # Ignore disabled locations.
+                continue
+            if attributes["storeName"].rstrip().lower().endswith(("- closed", "- inactive")):
+                # Closed stores are renamed "... - Closed" but usually stay isEnabledForTrading.
+                continue
+            store_address = location["relationships"].get("storeAddress")
+            if not store_address or not store_address.get("data"):
                 continue
 
             # Note: unit, floor and streetNumber fields are present but never
@@ -48,6 +57,7 @@ class RedRoosterAUSpider(Spider):
                         day_hours["dayOfWeek"], time_period["openTime"], time_period["closeTime"], "%H:%M:%S"
                     )
 
+            apply_category(Categories.FAST_FOOD, properties)
             apply_yes_no(
                 Extras.DRIVE_THROUGH,
                 properties,

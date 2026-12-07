@@ -1,5 +1,5 @@
 import re
-from typing import Iterable
+from typing import AsyncIterator, Iterable
 
 import pycountry
 from scrapy.http import Request, Response
@@ -44,7 +44,7 @@ class PorscheHoldingSpider(JSONBlobSpider):
         "RETRY_TIMES": 5,
     }
 
-    def start_requests(self) -> Iterable[Request]:
+    async def start(self) -> AsyncIterator[Request]:
         for url in self.start_urls:
             yield Request(url=url, callback=self.get_countries)
 
@@ -84,7 +84,7 @@ class PorscheHoldingSpider(JSONBlobSpider):
         services = feature.get("contracts", {})
         if services.get("sales"):
             apply_category(Categories.SHOP_CAR, item)
-            apply_yes_no(Extras.CAR_REPAIR, item, services.get("service"))
+            apply_yes_no(Extras.VEHICLE_CAR_REPAIR_SERVICES, item, services.get("service"))
         elif services.get("service"):
             apply_category(Categories.SHOP_CAR_REPAIR, item)
 

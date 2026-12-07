@@ -1,3 +1,5 @@
+from typing import AsyncIterator
+
 from scrapy.http import Request
 from scrapy.spiders import Spider
 
@@ -83,7 +85,7 @@ class MkrfRUSpider(Spider):
 
     api_key = "be088ddb94bfd718a196c7ac7f67d32303ba69681948ec0a21744cdd4f78bd16"
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         for dataset in self.datasets:
             yield Request(
                 url=f"https://opendata.mkrf.ru/v2/{dataset}/$?l=1000",
@@ -153,7 +155,7 @@ class MkrfRUSpider(Spider):
                 oh = OpeningHours()
                 for k, v in working_schedule.items():
                     oh.add_range(DAYS[int(k)], v.get("from"), v.get("to"), "%H:%M:%S")
-                item["opening_hours"] = oh.as_opening_hours()
+                item["opening_hours"] = oh
             except:
                 self.crawler.stats.inc_value(f"atp/{self.name}/hours/failed")
 
@@ -162,6 +164,6 @@ class MkrfRUSpider(Spider):
             if types := poi_attributes.get("extraFields", {}).get("types"):
                 for type in types:
                     if value := MUSEUM_TYPES.get(type):
-                        apply_category({"museum": value}, item)
+                        item.set_tag("museum", value)
                     else:
                         self.crawler.stats.inc_value(f"atp/{self.name}/museum_types/failed/{type}")

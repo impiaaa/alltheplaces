@@ -1,100 +1,104 @@
-import re
-from typing import Any, Iterable
+from typing import AsyncIterator, Iterable
 
-import scrapy
-from scrapy import Request, Spider
-from scrapy.http import JsonRequest, Response
+from scrapy import Spider
+from scrapy.http import JsonRequest, Request, Response
 
-from locations.categories import Categories, apply_category
+from locations.categories import Categories, Extras, Fuel, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
+from locations.hours import OpeningHours
+from locations.items import Feature
+
+FUEL_TYPES_MAPPING = {
+    "regular": Fuel.OCTANE_87,
+    "mid-grade": Fuel.OCTANE_89,
+    "plus": Fuel.OCTANE_89,
+    "premium": Fuel.OCTANE_91,
+    "diesel": Fuel.DIESEL,
+    "e85": Fuel.E85,
+    "e-85": Fuel.E85,
+    "kerosene": Fuel.KEROSENE,
+    "def": Fuel.ADBLUE,
+}
+
+SERVICES_MAPPING = {
+    "atm": Extras.ATM,
+    "car_wash": Extras.CAR_WASH,
+    "delivery": Extras.DELIVERY,
+    "propane_exchange": Fuel.PROPANE,
+}
 
 
 class SpeedwayUSSpider(Spider):
     name = "speedway_us"
     item_attributes = {"brand": "Speedway", "brand_wikidata": "Q7575683"}
-    custom_settings = {"ROBOTSTXT_OBEY": False, "DOWNLOAD_TIMEOUT": 210}
 
-    def start_requests(self) -> Iterable[Request]:
-        yield scrapy.Request(url="https://www.speedway.com/locations", callback=self.parse_cookies)
+    async def start(self) -> AsyncIterator[Request]:
+        yield Request(url="https://www.speedway.com/api/get-client-token", method="POST", callback=self.parse_token)
 
-    def parse_cookies(self, response, **kwargs):
-        for token_string in response.headers.getlist("Set-Cookie"):
-            if "accessToken" not in str(token_string):
-                continue
-            token = re.search(r"accessToken%22%3A%22(.*)%22%7D;", str(token_string)).group(1)
-            url = "https://apis.7-eleven.com/v5/stores/graphql"
-            query = """query stores(
-  $brand: String,
-  $lat: String,
-  $lon: String,
-  $radius: Float,
-  $limit: Int,
-  $offset: Int,
-  $curr_lat: String,
-  $curr_lon: String,
-  $filters: [String]
-) {
-  stores(
-    brand: $brand,
-    lat: $lat,
-    lon: $lon,
-    radius: $radius,
-    limit: $limit,
-    offset: $offset,
-    curr_lat: $curr_lat,
-    curr_lon: $curr_lon,
-    filters: $filters
-  ) {
-    id
-    brand_id
-    brand {
-      name
-    }
-    distance
-    distance_label
-    hours
-    is_open_for_business
-    address
-    city
-    phone
-    state
-    country
-    postal_code
-    lat
-    lon
-    fuel_data
-    services {
-      title
-      slug
-    }
-  }
-}
-"""
-            data = {
-                "query": query,
+    def parse_token(self, response: Response) -> Iterable[JsonRequest]:
+        yield JsonRequest(
+            url="https://apis.7-eleven.com/v5/stores/graphql",
+            data={
+                "query": """
+                    query stores($brand: String, $lat: String, $lon: String, $radius: Float, $limit: Int) {
+                      stores(brand: $brand, lat: $lat, lon: $lon, radius: $radius, limit: $limit) {
+                        id
+                        hours
+                        address
+                        city
+                        phone
+                        state
+                        country
+                        postal_code
+                        lat
+                        lon
+                        fuel_data
+                        services { slug }
+                      }
+                    }
+                """,
                 "variables": {
                     "brand": "speedway",
                     "radius": 2000000,
                     "limit": 4000,
-                    "offset": 0,
                     "lat": "36.778261",
                     "lon": "-119.4179324",
-                    "curr_lat": "36.778261",
-                    "curr_lon": "-119.4179324",
-                    "filters": [],
                 },
-            }
-            headers = {
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/plain, */*",
-            }
-            yield JsonRequest(url=url, method="POST", headers=headers, data=data, callback=self.parse_details)
+            },
+            headers={"Authorization": f"Bearer {response.json()['access_token']}"},
+            callback=self.parse_stores,
+        )
 
-    def parse_details(self, response: Response, **kwargs: Any) -> Any:
+    def parse_stores(self, response: Response) -> Iterable[Feature]:
         for store in response.json()["data"]["stores"]:
             item = DictParser.parse(store)
             item["street_address"] = item.pop("addr_full")
-            item["website"] = "https://www.speedway.com/"
+            item["opening_hours"] = self.parse_hours(store.get("hours"))
+            self.parse_fuel(item, store.get("fuel_data"))
+            self.parse_services(item, store.get("services", []))
             apply_category(Categories.FUEL_STATION, item)
             yield item
+
+    def parse_hours(self, hours: dict | None) -> OpeningHours | str | None:
+        if not hours:
+            return None
+        if hours.get("message") == "Open 24/7":
+            return "24/7"
+        oh = OpeningHours()
+        for day_hours in hours["operating"]:
+            if day_hours["detail"] == "12am - 12am":  # Open all day, not closed
+                oh.add_range(day_hours["key"][:2], "00:00", "24:00")
+            else:
+                oh.add_ranges_from_string("{}: {}".format(day_hours["key"], day_hours["detail"]))
+        return oh
+
+    def parse_fuel(self, item: Feature, fuel_data: dict | None) -> None:
+        if fuel_data:
+            for grade in fuel_data.get("grades", []):
+                if tag := FUEL_TYPES_MAPPING.get(grade.get("name", "").lower()):
+                    apply_yes_no(tag, item, True)
+
+    def parse_services(self, item: Feature, services: list[dict]) -> None:
+        for service in services:
+            if tag := SERVICES_MAPPING.get(service.get("slug", "")):
+                apply_yes_no(tag, item, True)

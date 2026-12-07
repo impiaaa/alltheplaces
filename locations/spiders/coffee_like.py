@@ -5,7 +5,6 @@ from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 
 
-# POIs are available for RU and KZ
 class CoffeeLikeSpider(scrapy.Spider):
     name = "coffee_like"
     allowed_domains = ["coffee-like.com"]
@@ -25,7 +24,7 @@ class CoffeeLikeSpider(scrapy.Spider):
                 for day in working_time:
                     if day.get("begin") and day.get("end"):
                         oh.add_range(DAYS[day.get("weekday")], day.get("begin"), day.get("end"), "%H:%M:%S")
-                item["opening_hours"] = oh.as_opening_hours()
+                item["opening_hours"] = oh
             except Exception as e:
                 self.logger.warning(f"Fail to parse hours: {working_time}, {e}")
             apply_category(Categories.CAFE, item)

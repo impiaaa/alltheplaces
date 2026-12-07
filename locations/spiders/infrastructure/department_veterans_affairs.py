@@ -1,5 +1,7 @@
-import scrapy
-from scrapy.http import JsonRequest
+from typing import Any, AsyncIterator
+
+from scrapy import Spider
+from scrapy.http import JsonRequest, Response
 
 from locations.categories import Categories, apply_category
 from locations.dict_parser import DictParser
@@ -8,12 +10,17 @@ from locations.items import Feature
 from locations.pipelines.address_clean_up import merge_address_lines
 
 
-class DepartmentVeteransAffairsSpider(scrapy.Spider):
+class DepartmentVeteransAffairsSpider(Spider):
     name = "department_veterans_affairs"
     item_attributes = {"operator": "Veterans Health Administration", "operator_wikidata": "Q6580225"}
     allowed_domains = ["api.va.gov"]
 
-    def start_requests(self):
+    # The facilities API requires a CSRF token, obtained from any other vets-api response header.
+    async def start(self) -> AsyncIterator[JsonRequest]:
+        yield JsonRequest("https://api.va.gov/v0/maintenance_windows", callback=self.parse_token)
+
+    def parse_token(self, response: Response, **kwargs: Any) -> Any:
+        self.csrf_token = response.headers.get("X-Csrf-Token").decode()
         data = {
             "page": 1,
             "per_page": 1000,
@@ -26,10 +33,11 @@ class DepartmentVeteransAffairsSpider(scrapy.Spider):
         yield JsonRequest(
             "https://api.va.gov/facilities_api/v2/va",
             data=data,
+            headers={"X-CSRF-Token": self.csrf_token},
             callback=self.parse_info,
         )
 
-    def parse_info(self, response):
+    def parse_info(self, response: Response, **kwargs: Any) -> Any:
         resp_json = response.json()
 
         data = resp_json["data"]
@@ -70,7 +78,9 @@ class DepartmentVeteransAffairsSpider(scrapy.Spider):
             yield item
 
         if next_url := resp_json["links"]["next"]:
-            yield JsonRequest(next_url, callback=self.parse_info, method="POST")
+            yield JsonRequest(
+                next_url, headers={"X-CSRF-Token": self.csrf_token}, callback=self.parse_info, method="POST"
+            )
 
     def parse_address(self, item: Feature, place_info: dict):
         addr = place_info["address"]
@@ -103,4 +113,4 @@ class DepartmentVeteransAffairsSpider(scrapy.Spider):
             except:
                 continue
 
-        return opening_hours.as_opening_hours()
+        return opening_hours

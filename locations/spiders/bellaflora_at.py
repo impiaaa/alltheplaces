@@ -1,6 +1,6 @@
 import re
 from html import unescape
-from typing import Iterable
+from typing import AsyncIterator, Iterable
 
 from scrapy import Spider
 from scrapy.http import FormRequest, Response
@@ -16,9 +16,9 @@ class BellafloraATSpider(Spider):
     item_attributes = {"brand": "Bellaflora", "brand_wikidata": "Q815787"}
     allowed_domains = ["www.bellaflora.at"]
     start_urls = ["https://www.bellaflora.at/filialfinder"]
-    user_agent = BROWSER_DEFAULT
+    custom_settings = {"USER_AGENT": BROWSER_DEFAULT}
 
-    def start_requests(self) -> Iterable[FormRequest]:
+    async def start(self) -> AsyncIterator[FormRequest]:
         headers = {
             "X-Requested-With": "XMLHttpRequest",
         }
@@ -44,7 +44,7 @@ class BellafloraATSpider(Spider):
             }
 
             if phone_uri := location.xpath('.//div[@class="phone-info"]//a[contains(@href, "tel:")]/@href').get():
-                properties["phone"] = phone_uri.removeprefix("tel:")
+                properties["phone"] = phone_uri
 
             if website_link := location.xpath('.//div[@class="button-area"]/a/@href').get():
                 properties["website"] = f"https://www.bellaflora.at{website_link}"

@@ -1,3 +1,4 @@
+from typing import AsyncIterator
 from urllib.parse import quote
 
 from scrapy import Request, Spider
@@ -113,7 +114,7 @@ COUNTRIES = {
     ("en", "zm", "ZM"),
     ("en", "zw", "ZW"),
     ("en", "us", "US"),
-    # ("en", "ca", "CA"),  # doesn't work with coordinate queries, see start_requests
+    # ("en", "ca", "CA"),  # doesn't work with coordinate queries, see start()
     ("es", "cr", "CR"),
     ("es", "do", "DO"),
     ("es", "gt", "GT"),
@@ -136,7 +137,7 @@ COUNTRIES = {
 class JaguarLandRoverSpider(Spider):
     name = "jaguar_land_rover"
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         for brand, brand_wikidata in {("Jaguar", "Q21170490"), ("Land Rover", "Q26777551")}:
             for language, country_jlr, country_iso in COUNTRIES:
                 for lat, lng in country_iseadgg_centroids(country_iso, 458):
@@ -192,7 +193,7 @@ class JaguarLandRoverSpider(Spider):
             item["website"] = location["homePage"]
 
             # Only add brand tagging if it's a branded location.
-            if location["authorisedRepairer"] or location["dealer"] or location["special"]:
+            if location["authorisedRepairer"] or location["bodyshop"] or location["dealer"] or location["special"]:
                 item["brand"] = brand
                 item["brand_wikidata"] = brand_wikidata
 
@@ -205,13 +206,21 @@ class JaguarLandRoverSpider(Spider):
             self.add_contact(item, location["services"], "fax")
             self.add_contact(item, location["services"], "phone")
 
-            # Decide on a category. If it's a dealer, use that, then say if it
-            # also offers repairs. Otherwise it's a car repair.
-            if location["dealer"] or location["approvedPreOwned"]:
-                apply_category(Categories.SHOP_CAR, item)
-                apply_yes_no(Extras.CAR_REPAIR, item, location["authorisedRepairer"] or location["bodyshop"])
-            elif location["authorisedRepairer"] or location["bodyshop"]:
-                apply_category(Categories.SHOP_CAR_REPAIR, item)
-            apply_yes_no(Extras.USED_CAR_SALES, item, location["approvedPreOwned"])
+            is_sales = location["dealer"] or location["approvedPreOwned"]
+            is_service = location["authorisedRepairer"] or location["bodyshop"]
 
-            yield item
+            if is_sales:
+                sales_item = item.deepcopy()
+                sales_item["ref"] = "{}-sales".format(sales_item["ref"])
+                apply_category(Categories.SHOP_CAR, sales_item)
+                apply_yes_no(Extras.VEHICLE_USED_CAR_SALES, sales_item, location["approvedPreOwned"])
+                yield sales_item
+
+            if is_service:
+                service_item = item.deepcopy()
+                service_item["ref"] = "{}-service".format(service_item["ref"])
+                apply_category(Categories.SHOP_CAR_REPAIR, service_item)
+                yield service_item
+
+            if not is_sales and not is_service:
+                yield item

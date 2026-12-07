@@ -24,7 +24,7 @@ class JuicelandSpider(scrapy.Spider):
                 continue
             opening_hours.add_range(day=day, open_time=open_time, close_time=close_time, time_format="%H:%M")
 
-        return opening_hours.as_opening_hours()
+        return opening_hours
 
     def parse_store(self, response):
         long = response.xpath('//script[contains(text(), "lng")]/text()').re_first(r'lng":"([\d\.\-]+)"')
@@ -32,26 +32,23 @@ class JuicelandSpider(scrapy.Spider):
 
         properties = {
             "ref": response.url,
-            "name": response.xpath('normalize-space(//*[@itemprop="name"]//text())').extract_first(),
-            "street_address": response.xpath(
-                'normalize-space(//span[@itemprop="StreetAddress"]//text())'
-            ).extract_first(),
-            "city": response.xpath('normalize-space(//span[@itemprop="addressLocality"]//text())').extract_first(),
-            "state": response.xpath('normalize-space(//span[@itemprop="addressRegion"]//text())').extract_first(),
-            "postcode": response.xpath('normalize-space(//span[@itemprop="postalCode"]//text())').extract_first(),
+            "name": response.xpath('normalize-space(//*[@itemprop="name"]//text())').get(),
+            "street_address": response.xpath('normalize-space(//span[@itemprop="StreetAddress"]//text())').get(),
+            "city": response.xpath('normalize-space(//span[@itemprop="addressLocality"]//text())').get(),
+            "state": response.xpath('normalize-space(//span[@itemprop="addressRegion"]//text())').get(),
+            "postcode": response.xpath('normalize-space(//span[@itemprop="postalCode"]//text())').get(),
             "country": "US",
-            "phone": response.xpath('normalize-space(//span[@itemprop="telephone"]//text())').extract_first(),
+            "phone": response.xpath('normalize-space(//span[@itemprop="telephone"]//text())').get(),
             "website": response.url,
             "lat": lat,
             "lon": long,
         }
 
-        hours = self.parse_hours(response.xpath('//*[@itemprop="openingHours"]/@content').extract())
-
-        if hours:
-            properties["opening_hours"] = hours
+        properties["opening_hours"] = self.parse_hours(
+            response.xpath('//*[@itemprop="openingHours"]/@content').getall()
+        )
         yield Feature(**properties)
 
     def parse(self, response):
-        for url in response.xpath('//span[@class="store-info"]/a/@href').extract():
+        for url in response.xpath('//span[@class="store-info"]/a/@href').getall():
             yield scrapy.Request(response.urljoin(url), callback=self.parse_store)

@@ -20,13 +20,11 @@ class LadbrokesGBSpider(Spider):
         for store in response.json():
             if store.get("ad"):
                 item = Feature()
-                # item["name"] = store["n"]
                 item["lat"] = store["lat"]
                 item["lon"] = store["lng"]
-                item["website"] = store["w"]
                 item["ref"] = store["bpid"]
                 item["addr_full"] = store["ad"]
-                item["postcode"] = store["pc"]
+                item["postcode"] = store.get("pc")
                 item["phone"] = store["p"]
                 if store["c"] == "ROI":
                     item["country"] = "IE"

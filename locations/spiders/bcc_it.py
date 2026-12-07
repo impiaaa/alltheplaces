@@ -1,5 +1,7 @@
+from typing import AsyncIterator
+
 from scrapy.http import JsonRequest
-from scrapy.selector import Selector
+from w3lib.html import replace_tags
 
 from locations.categories import Categories, apply_category
 from locations.geo import country_iseadgg_centroids
@@ -11,7 +13,7 @@ class BccITSpider(JSONBlobSpider):
     name = "bcc_it"
     no_refs = True
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for lat, lon in country_iseadgg_centroids("IT", 24):
             yield JsonRequest(
                 f"https://ws-annuario.service.gbi.bcc.it/Territorio.svc/REST/geosearch/bcc/sede,filiale,bancomat/{lat}/{lon}/25000/"
@@ -40,7 +42,7 @@ class BccITSpider(JSONBlobSpider):
             item["extras"]["wheelchair"] = "yes"
 
         if opening := location["ORARIO_APERTURA"]:
-            times = " ".join(Selector(text=opening).css("*::text").getall())
+            times = replace_tags(opening, token=" ")
             item["opening_hours"] = oh = OpeningHours()
             oh.add_ranges_from_string(
                 times.replace(" e ", ", "),

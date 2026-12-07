@@ -1,13 +1,16 @@
-import json
+from json import loads
+from typing import AsyncIterator, Iterable
 
-import scrapy
+from scrapy import Spider
+from scrapy.http import Request, Response
+from twisted.python.failure import Failure
 
 from locations.categories import Categories, Fuel, apply_category, apply_yes_no
-from locations.hours import OpeningHours
+from locations.hours import OpeningHours, sanitise_day
 from locations.items import Feature
 
 
-class RuralKingUSSpider(scrapy.Spider):
+class RuralKingUSSpider(Spider):
     """
     Rural King spider that visits each store page to collect service information
     and other details. This spider identifies services like RKGuns, propane,
@@ -18,26 +21,23 @@ class RuralKingUSSpider(scrapy.Spider):
     """
 
     name = "rural_king_us"
-    item_attributes = {
-        "brand": "Rural King",
-        "brand_wikidata": "Q7380525",
-    }
+    item_attributes = {"brand": "Rural King", "brand_wikidata": "Q7380525"}
     allowed_domains = ["ruralking.com"]
-    download_delay = 0.5  # Reasonable delay to avoid overloading servers
+    custom_settings = {"ROBOTSTXT_OBEY": False}
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         # Check if a specific URL was passed for testing
         if hasattr(self, "url") and self.url:
-            yield scrapy.Request(self.url, callback=self.parse_api)
+            yield Request(self.url, callback=self.parse_api)
         else:
             # Use a single API request to get all stores at once
             # This uses origin point (0,0) with a large radius to cover the entire US
             # and maxItems=1000 to ensure all stores are returned
             all_stores_url = "https://www.ruralking.com/wcs/resources/store/10151/storelocator/latitude/0/longitude/0?maxItems=1000&radius=2500&siteLevelStoreSearch=false"
-            yield scrapy.Request(all_stores_url, callback=self.parse_api)
+            yield Request(all_stores_url, callback=self.parse_api)
 
-    def parse_api(self, response):
-        data = json.loads(response.text)
+    def parse_api(self, response: Response) -> Iterable[Request]:
+        data = loads(response.text)
         stores = data.get("PhysicalStore", [])
 
         if not stores:
@@ -52,14 +52,14 @@ class RuralKingUSSpider(scrapy.Spider):
             state_code = store.get("stateOrProvinceName", "").lower()
             store_page_url = f"https://www.ruralking.com/{city_slug}-{state_code}"
 
-            yield scrapy.Request(
+            yield Request(
                 url=store_page_url,
                 callback=self.parse_store_page,
                 meta={"store_data": store},
                 errback=self.errback_store_page,
             )
 
-    def errback_store_page(self, failure):
+    def errback_store_page(self, failure: Failure) -> Feature | None:
         """Handle errors when fetching store pages"""
         store = failure.request.meta.get("store_data")
         if store:
@@ -69,11 +69,10 @@ class RuralKingUSSpider(scrapy.Spider):
             )
             return self.create_store_item(store, services=[])
 
-    def parse_store_page(self, response):
+    def parse_store_page(self, response: Response) -> Feature:
         """Parse individual store page to extract services"""
         store = response.meta.get("store_data")
 
-        # Extract services from the page
         services = []
         service_elements = response.css(".storelocatorServiceOffer-offer__label::text").getall()
         for service in service_elements:
@@ -86,7 +85,7 @@ class RuralKingUSSpider(scrapy.Spider):
         # Create and return the store item with services - pass the actual page URL
         return self.create_store_item(store, services, response.url)
 
-    def create_store_item(self, store, services, website_url=None):
+    def create_store_item(self, store: dict, services: list[str], website_url: str | None = None) -> Feature:
         """Create a Feature item for a store with the specified services and website URL"""
         # If we have the actual store page URL, use it; otherwise fall back to constructed URL
         website = (
@@ -96,7 +95,7 @@ class RuralKingUSSpider(scrapy.Spider):
         properties = {
             "ref": store.get("uniqueID"),
             "name": "Rural King",
-            "addr_full": " ".join(store.get("addressLine", [])),
+            "street_address": " ".join(store.get("addressLine", [])),
             "city": store.get("city"),
             "state": store.get("stateOrProvinceName"),
             "postcode": store.get("postalCode", "").strip(),
@@ -107,24 +106,20 @@ class RuralKingUSSpider(scrapy.Spider):
             "lon": float(store.get("longitude")),
         }
 
-        # Extract email if available
         for attribute in store.get("Attribute", []):
             if attribute.get("name") == "Email":
                 properties["email"] = attribute.get("value")
                 break
 
-        # Get store image if available
         for description in store.get("Description", []):
             if "thumbnail" in description:
                 properties["image"] = description.get("thumbnail")
                 break
 
-        # Add hours
         hours = self.parse_hours(store)
         if hours:
             properties["opening_hours"] = hours
 
-        # Create the feature
         item = Feature(**properties)
 
         # Apply shop category - Rural King is an agrarian/farm supply store
@@ -138,7 +133,7 @@ class RuralKingUSSpider(scrapy.Spider):
             apply_yes_no(Fuel.PROPANE, item, True)
 
         if "RKGuns" in services:
-            extras["shop"] = "guns"
+            extras["shop"] = "weapons"
 
         if "In-Store Pickup" in services:
             extras["pickup"] = "yes"
@@ -153,22 +148,18 @@ class RuralKingUSSpider(scrapy.Spider):
 
         return item
 
-    def parse_hours(self, store):
+    def parse_hours(self, store: dict) -> OpeningHours:
         oh = OpeningHours()
-
-        days = {"Mon": "Mo", "Tue": "Tu", "Wed": "We", "Thu": "Th", "Fri": "Fr", "Sat": "Sa", "Sun": "Su"}
 
         for attribute in store.get("Attribute", []):
             day_name = attribute.get("displayName")
-            if day_name in days and attribute.get("name", "").startswith("Hours_"):
+            if (day := sanitise_day(day_name)) and attribute.get("name", "").startswith("Hours_"):
                 hours_value = attribute.get("value")
                 if hours_value and hours_value.strip():
                     try:
                         open_time, close_time = hours_value.split(" - ")
-                        oh.add_range(
-                            day=days[day_name], open_time=open_time, close_time=close_time, time_format="%I:%M%p"
-                        )
+                        oh.add_range(day=day, open_time=open_time, close_time=close_time, time_format="%I:%M%p")
                     except Exception as e:
                         self.logger.warning(f"Error parsing hours {hours_value} for {day_name}: {e}")
 
-        return oh.as_opening_hours()
+        return oh

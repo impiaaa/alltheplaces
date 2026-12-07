@@ -1,3 +1,5 @@
+from typing import AsyncIterator
+
 from scrapy import Spider
 from scrapy.http import JsonRequest
 
@@ -14,7 +16,7 @@ class FreedomFurnitureSpider(Spider):
         "https://api-prod.freedom.com.au/greenlitrest/v2/freedomnewzealand/stores/country/NZ?fields=FULL&lang=en&curr=NZD",
     ]
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest]:
         for url in self.start_urls:
             yield JsonRequest(url=url, callback=self.parse)
 
@@ -43,6 +45,6 @@ class FreedomFurnitureSpider(Spider):
                     if ":" not in close_time:
                         close_time = close_time.replace(" AM", ":00 AM").replace(" PM", ":00 PM")
                     oh.add_range(DAYS_EN[day["weekDay"]], open_time, close_time, "%I:%M %p")
-                item["opening_hours"] = oh.as_opening_hours()
+                item["opening_hours"] = oh
 
             yield item

@@ -1,19 +1,22 @@
 import html
 import json
+from typing import Any, AsyncIterator
 from urllib.parse import urlencode
 
-import scrapy
+from scrapy import Spider
+from scrapy.http import Request, Response
 
+from locations.hours import OpeningHours
 from locations.items import Feature
 from locations.searchable_points import open_searchable_points
 from locations.user_agents import BROWSER_DEFAULT
 
 
-class SherwinWilliamsSpider(scrapy.Spider):
+class SherwinWilliamsSpider(Spider):
     name = "sherwin_williams"
     item_attributes = {"brand": "Sherwin-Williams", "brand_wikidata": "Q48881"}
     allowed_domains = ["www.sherwin-williams.com"]
-    user_agent = BROWSER_DEFAULT
+    custom_settings = {"USER_AGENT": BROWSER_DEFAULT}
 
     #  Covers United States, Canada, UK, Puerto Rico, Bahamas with 500 mile radius - (from regis spider)
     lats = [
@@ -53,7 +56,8 @@ class SherwinWilliamsSpider(scrapy.Spider):
         "-78.00293",
         "-65.830078",
         "-155.610352",
-        "-153.28125" "-86.923828",
+        "-153.28125",
+        "-86.923828",
         "-65.126953",
         "-103.974609375",
         "-120.76171875",
@@ -61,7 +65,7 @@ class SherwinWilliamsSpider(scrapy.Spider):
         "-0.17578125",
     ]
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[Request]:
         params = {
             "sideBarType": "LSTORES",
             "radius": "50",
@@ -82,13 +86,22 @@ class SherwinWilliamsSpider(scrapy.Spider):
             (33.840679, -84.391333),
         ]
 
+        # search dense metros first so the first store-page requests are queued ahead of the ~5,600 centroid searches
+        for lat, lon in addtional_lat_lons:
+            params.update({"latitude": lat, "longitude": lon, "storeType": "PaintStore"})
+            yield Request(
+                url=base_url + urlencode(params),
+                callback=self.parse,
+                meta={"store_type": "Sherwin-Williams"},
+            )
+
         # paint stores - search by 100 mile radius in US/CA
         with open_searchable_points("us_centroids_50mile_radius.csv") as points:
             next(points)
             for point in points:
                 _, lat, lon = point.strip().split(",")
                 params.update({"latitude": lat, "longitude": lon, "storeType": "PaintStore"})
-                yield scrapy.Request(
+                yield Request(
                     url=base_url + urlencode(params),
                     callback=self.parse,
                     meta={"store_type": "Sherwin-Williams"},
@@ -99,19 +112,11 @@ class SherwinWilliamsSpider(scrapy.Spider):
             for point in points:
                 _, lat, lon = point.strip().split(",")
                 params.update({"latitude": lat, "longitude": lon, "storeType": "PaintStore"})
-                yield scrapy.Request(
+                yield Request(
                     url=base_url + urlencode(params),
                     callback=self.parse,
                     meta={"store_type": "Sherwin-Williams"},
                 )
-
-        for lat, lon in addtional_lat_lons:
-            params.update({"latitude": lat, "longitude": lon, "storeType": "PaintStore"})
-            yield scrapy.Request(
-                url=base_url + urlencode(params),
-                callback=self.parse,
-                meta={"store_type": "Sherwin-Williams"},
-            )
 
         # the other store types are much more sparse so we can search with a larger
         # radius before hitting the limit of stores returned
@@ -132,14 +137,14 @@ class SherwinWilliamsSpider(scrapy.Spider):
                         "longitude": lon,
                     }
                 )
-                yield scrapy.Request(
+                yield Request(
                     url=base_url + urlencode(params),
                     callback=self.parse,
                     meta={"store_type": type_name},
                 )
 
     def parse(self, response):
-        json_data = response.xpath('//script[@id="storeResultsJSON"]/text()').extract_first()
+        json_data = response.xpath('//script[@id="storeResultsJSON"]/text()').get()
         if json_data:
             data = json.loads(json_data)
             store_type = response.meta["store_type"]
@@ -156,7 +161,21 @@ class SherwinWilliamsSpider(scrapy.Spider):
                     "phone": store["phone"].strip(),
                     "lat": float(store["latitude"]),
                     "lon": float(store["longitude"]),
-                    "website": "https://www.sherwin-williams.com" + store["url"],
+                    "website": "https://www.sherwin-williams.com"
+                    + store["url"].removeprefix("/webapp/wcs/stores/servlet"),
                 }
 
-                yield Feature(**properties)
+                yield Request(
+                    url=properties["website"],
+                    cb_kwargs={"item": Feature(**properties)},
+                    callback=self.parse_store,
+                    priority=10,
+                )
+
+    def parse_store(self, response: Response, item: Feature, **kwargs: Any) -> Any:
+        if ld := response.xpath('//script[@class="cmp-storedetailhero-storeschema"]/text()').get():
+            ld_data = json.loads(ld)
+            item["email"] = ld_data.get("email")
+            item["opening_hours"] = OpeningHours()
+            item["opening_hours"].add_ranges_from_string(" ".join(ld_data.get("openingHours", [])))
+        yield item

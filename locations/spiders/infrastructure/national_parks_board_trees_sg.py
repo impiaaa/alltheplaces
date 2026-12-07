@@ -1,7 +1,7 @@
 import re
 from typing import Iterable
 
-from scrapy.http import JsonRequest, Response
+from scrapy.http import Response
 
 from locations.categories import Categories, apply_category
 from locations.items import Feature
@@ -13,15 +13,8 @@ class NationalParksBoardTreesSGSpider(ArcGISFeatureServerSpider):
     item_attributes = {"operator": "National Parks Board", "operator_wikidata": "Q6974762"}
     host = "services6.arcgis.com"
     context_path = "s5gdswleLl0QthYa/ArcGIS"
-    service_id = "TreeInformation_Hashing"
+    service_id = "TreesSG_TreeInformation_Trees"
     layer_id = "0"
-
-    def start_requests(self) -> Iterable[JsonRequest]:
-        yield JsonRequest(url="https://www.nparks.gov.sg/ptmapi/TokenAuthApi/GetAuthToken", callback=self.parse_token)
-
-    def parse_token(self, response: Response) -> Iterable[JsonRequest]:
-        self.additional_parameters = {"token": response.json()["ViewToken"]}
-        yield from super().start_requests()
 
     def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
         item["ref"] = feature["Public_treeid"]

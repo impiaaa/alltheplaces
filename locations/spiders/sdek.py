@@ -1,35 +1,66 @@
-from typing import Any, Iterable
+from typing import Any, AsyncIterator, Iterable
 
-import scrapy
 from scrapy import Request
-from scrapy.http import JsonRequest, Response
+from scrapy.http import Response
+from scrapy_camoufox.page import PageMethod
 
+from locations.camoufox_spider import CamoufoxSpider
 from locations.categories import Categories, apply_category, apply_yes_no
 from locations.dict_parser import DictParser
 from locations.hours import DAYS, OpeningHours
 from locations.items import Feature
-from locations.user_agents import BROWSER_DEFAULT
+from locations.settings import DEFAULT_CAMOUFOX_SETTINGS
+
+ALLOWED_RESOURCE_TYPES = ["document", "script", "fetch"]
 
 
-class SdekSpider(scrapy.Spider):
+class SdekSpider(CamoufoxSpider):
     name = "sdek"
     allowed_domains = ["www.cdek.ru"]
-    item_attributes = {"brand": "СДЭК", "brand_wikidata": "Q28665980", "extras": {"brand:en": "SDEK"}}
-    user_agent = BROWSER_DEFAULT
+    item_attributes = {"brand": "СДЭК", "brand_wikidata": "Q28665980"}
+    custom_settings = DEFAULT_CAMOUFOX_SETTINGS | {
+        "CAMOUFOX_ABORT_REQUEST": lambda request: request.resource_type not in ALLOWED_RESOURCE_TYPES
+    }
 
-    # Because of bot detection after certain no. of requests querying GraphQL API https://www.cdek.ru/api-site/v1/graphql/ for individual POI details is no longer feasible.
-    def make_request(self, page: int, limit: int = 100) -> JsonRequest:
-        return JsonRequest(
-            url=f"https://www.cdek.ru/api-site/website/office/?locale=ru&coords[startLat]=-90&coords[startLong]=-180&coords[endLat]=90&coords[endLong]=180&limit={limit}&page={page}",
-            meta={"page": page},
-            dont_filter=True,
+    async def start(self) -> AsyncIterator[Request]:
+        yield Request(
+            url="https://www.cdek.ru/ru/offices/",
+            meta={
+                "camoufox_page_methods": [
+                    # Navigation returns while the challenge is still running, and
+                    # fetching before it has reloaded the page gets an HTTP 418.
+                    PageMethod("wait_for_selector", "js-challenge-loader", state="detached", timeout=60000),
+                    PageMethod(
+                        "evaluate",
+                        """async () => {
+                            // The API silently falls back to a page size of 25 for any limit above 100.
+                            const PAGE_SIZE = 100;
+                            const url = (page) => "/api-site/website/office/?locale=ru"
+                                + "&coords[startLat]=-90&coords[startLong]=-180&coords[endLat]=90&coords[endLong]=180"
+                                + "&limit=" + PAGE_SIZE + "&page=" + page;
+                            const fetchPage = async (page) => {
+                                const response = await fetch(url(page), {headers: {"Accept": "application/json"}});
+                                if (!response.ok) throw new Error(url(page) + " returned HTTP " + response.status);
+                                return (await response.json()).data;
+                            };
+
+                            const firstPage = await fetchPage(1);
+                            const offices = [...firstPage.data];
+                            const pages = Math.ceil(firstPage.amount / PAGE_SIZE);
+                            for (let page = 2; page <= pages; page++) {
+                                await new Promise((resolve) => setTimeout(resolve, 1000));
+                                offices.push(...(await fetchPage(page)).data);
+                            }
+                            return offices;
+                        }""",
+                    ),
+                ]
+            },
         )
 
-    def start_requests(self) -> Iterable[Request]:
-        yield self.make_request(1)
-
-    def parse(self, response: Response, **kwargs: Any) -> Any:
-        for poi in response.json().get("data", {}).get("data", []):
+    def parse(self, response: Response, **kwargs: Any) -> Iterable[Feature]:
+        # Index 1 is the fetch loop, index 0 is the challenge wait above.
+        for poi in response.meta["camoufox_page_methods"][1].result:
             item = DictParser.parse(poi)
             item["street_address"] = item.pop("addr_full")
             item["ref"] = poi.get("code")
@@ -45,12 +76,10 @@ class SdekSpider(scrapy.Spider):
                 apply_yes_no("parcel_mail_in", item, poi.get("isReception"))
                 apply_yes_no("parcel_pickup", item, poi.get("isHangout"))
             self.parse_hours(item, poi)
+            item["extras"]["brand:en"] = "SDEK"
             yield item
 
-        if response.json()["data"]["count"] == 100:
-            yield self.make_request(response.meta["page"] + 1)
-
-    def parse_hours(self, item: Feature, poi: dict) -> Any:
+    def parse_hours(self, item: Feature, poi: dict) -> None:
         if hours := poi.get("worktimes"):
             try:
                 oh = OpeningHours()

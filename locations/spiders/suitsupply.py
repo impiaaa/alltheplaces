@@ -1,77 +1,31 @@
-import json
+from typing import Iterable
 
-from scrapy.selector import Selector
-from scrapy.spiders import Spider
+from scrapy import Request, Spider
+from scrapy.http import Response
 
+from locations.categories import Categories, apply_category
 from locations.dict_parser import DictParser
 from locations.hours import DAYS_3_LETTERS_FROM_SUNDAY, OpeningHours
+from locations.items import Feature
 from locations.pipelines.address_clean_up import merge_address_lines
-
-COUNTRY_DEFAULT_LANGUAGE = {
-    "AE": "en-ae",
-    "AU": "en-au",
-    "BE": "en-be",
-    "CA": "en-ca",
-    "CH": "en-ch",
-    "CN": "zh-cn",
-    "DE": "de-de",
-    "DK": "en-dk",
-    "EE": "en-ee",
-    "ES": "es-es",
-    "FI": "en-fi",
-    "FR": "fr-fr",
-    "GB": "en-gb",
-    "IT": "it-it",
-    "LT": "en-lt",
-    "LV": "en-lv",
-    "NL": "en-nl",
-    "SE": "sv-se",
-    "US": "en-us",
-}
-SEARCH_COUNTRIES = {
-    "AE",
-    "AU",
-    "BE",
-    "CA",
-    "CH",
-    "CN",
-    "CO",
-    "DE",
-    "DK",
-    "EE",
-    "ES",
-    "FI",
-    "FR",
-    "GB",
-    "IT",
-    "KR",
-    "LT",
-    "LV",
-    "NL",
-    "PA",
-    "SE",
-    "US",
-}
 
 
 class SuitsupplySpider(Spider):
     name = "suitsupply"
     item_attributes = {"brand": "Suitsupply", "brand_wikidata": "Q17149142"}
-    start_urls = [
-        f"https://suitsupply.com/on/demandware.store/Sites-USA-Site/en_US/Stores-FindStores?country={country}"
-        for country in SEARCH_COUNTRIES
-    ]
-    custom_settings = {"ROBOTSTXT_OBEY": False}
+    start_urls = ["https://suitsupply.com/on/demandware.store/Sites-INT-Site/en_NL/Stores-FindStores"]
+    custom_settings = {"ROBOTSTXT_OBEY": False, "DEFAULT_REQUEST_HEADERS": {"X-Requested-With": "XMLHttpRequest"}}
 
-    def parse(self, response, **kwargs):
-        # This part doesn't have all the stores shown on the website, but it does have a lot more useful information.
+    def parse(self, response: Response) -> Iterable[Request]:
+        for country in response.json()["countryOptions"]:
+            yield Request(f"{response.url}?country={country['id']}&showMap=false", callback=self.parse_locations)
+
+    def parse_locations(self, response: Response) -> Iterable[Feature]:
         for location in response.json()["stores"]:
             item = DictParser.parse(location)
             item["branch"] = item.pop("name")
             item["street_address"] = merge_address_lines([location["address1"], location["address2"]])
-            item["website"] = (
-                f"https://suitsupply.com/{COUNTRY_DEFAULT_LANGUAGE.get(item['country'], 'en-us')}/stores/{item['ref'].removeprefix('stores-')}"
-            )
+            item["website"] = f"https://suitsupply.com/en-nl/stores/{item['ref'].removeprefix('stores-')}"
 
             oh = OpeningHours()
             for data in location["storeHoursData"]:
@@ -79,20 +33,5 @@ class SuitsupplySpider(Spider):
                     oh.add_range(DAYS_3_LETTERS_FROM_SUNDAY[int(data["day"])], data["open"], data["close"])
             item["opening_hours"] = oh
 
-            yield item
-
-        # This is the part that's actually shown on the website. Dupe filter will figure out which ones we already parsed.
-        for location in json.loads(response.json()["locations"]):
-            item = DictParser.parse(location)
-            item["branch"] = item.pop("name")
-
-            sel = Selector(text=location["infoWindowHtml"])
-            item["ref"] = sel.xpath("//@data-store-id").get()
-            item["addr_full"] = merge_address_lines(
-                sel.xpath(
-                    "//span[starts-with(@class, 'store__info-line ') and not(contains(@class, 'store__hours'))]/text()"
-                ).getall()
-            )
-            item["website"] = response.urljoin(sel.xpath("//@href").get())
-
+            apply_category(Categories.SHOP_CLOTHES, item)
             yield item

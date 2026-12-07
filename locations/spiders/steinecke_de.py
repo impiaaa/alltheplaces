@@ -1,24 +1,41 @@
-from chompjs import parse_js_object
+import json
+from typing import Any
 
-from locations.hours import DAYS_DE, OpeningHours
-from locations.json_blob_spider import JSONBlobSpider
+from scrapy import Spider
+from scrapy.http import Response
+
+from locations.categories import Categories, apply_category
+from locations.hours import OpeningHours
+from locations.items import Feature
 
 
-class SteineckeDESpider(JSONBlobSpider):
+class SteineckeDESpider(Spider):
     name = "steinecke_de"
     item_attributes = {"brand": "Steinecke", "brand_wikidata": "Q57516278"}
-    start_urls = ["https://www.steinecke.info/standorte/"]
+    start_urls = ["https://steinecke.de/baeckereien/"]
 
-    def extract_json(self, response):
-        js_blob = parse_js_object(response.xpath('//script[@id="gmap-locations-js-extra"]/text()').get())
-        return parse_js_object(js_blob["stores"])
+    def parse(self, response: Response, **kwargs: Any) -> Any:
+        for location in response.xpath('//div[contains(@class, "locations__grid-item")]'):
+            item = Feature()
+            item["branch"] = location.xpath("@data-name").get()
+            item["ref"] = item["website"] = location.xpath('.//div[@class="locations__info__link"]/a/@href').get()
+            item["lat"] = location.xpath("@data-lat").get()
+            item["lon"] = location.xpath("@data-lng").get()
+            item["street_address"] = location.xpath('.//div[@class="locations__info__address"]/text()').get()
+            item["postcode"] = location.xpath("@data-postcode").get()
+            item["city"] = location.xpath("@data-city").get()
 
-    def pre_process_data(self, location):
-        location["street_address"] = location.pop("address")
+            item["opening_hours"] = self.parse_opening_hours(json.loads(location.xpath("@data-opening-hours").get()))
 
-    def post_process_item(self, item, response, location):
+            apply_category(Categories.SHOP_BAKERY, item)
+
+            yield item
+
+    def parse_opening_hours(self, rules: dict) -> OpeningHours:
         opening_hours = OpeningHours()
-        for days, hour_range in location["hours"][0].items():
-            opening_hours.add_ranges_from_string(":".join([days, hour_range]), days=DAYS_DE)
-        item["opening_hours"] = opening_hours
-        yield item
+        for day, hour_range in rules.items():
+            if hour_range == "geschlossen":
+                opening_hours.set_closed(day)
+            elif hour_range:
+                opening_hours.add_range(day, *hour_range.split("-"))
+        return opening_hours

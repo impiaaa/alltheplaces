@@ -1,6 +1,6 @@
 from scrapy.spiders import SitemapSpider
 
-from locations.categories import Categories
+from locations.categories import Categories, apply_category
 from locations.google_url import extract_google_position
 from locations.hours import OpeningHours
 from locations.items import Feature
@@ -8,7 +8,7 @@ from locations.items import Feature
 
 class UnionSavingsBankSpider(SitemapSpider):
     name = "union_savings_bank"
-    item_attributes = {"brand": "Union Savings Bank", "brand_wikidata": "Q69206498", "extras": Categories.BANK.value}
+    item_attributes = {"brand": "Union Savings Bank", "brand_wikidata": "Q69206498"}
     allowed_domains = ["usavingsbank.com"]
     sitemap_urls = ["https://usavingsbank.com/branches-sitemap.xml"]
 
@@ -19,7 +19,7 @@ class UnionSavingsBankSpider(SitemapSpider):
 
         oh = OpeningHours()
         for hours in response.css(".hours"):
-            day, interval = hours.xpath(".//div/text()").extract()
+            day, interval = hours.xpath(".//div/text()").getall()
             if interval == "Closed":
                 continue
             open_time, close_time = interval.split("-")
@@ -31,7 +31,7 @@ class UnionSavingsBankSpider(SitemapSpider):
             "ref": list(filter(None, response.url.split("/")))[-1],
             "website": response.url,
             "name": response.css("#address_c h4::text").get(),
-            "opening_hours": oh.as_opening_hours(),
+            "opening_hours": oh,
             "phone": response.css(".contact_numbers_c a::text").get(),
             "street_address": response.css("#address_c .address::text").get(),
             "city": city,
@@ -40,4 +40,5 @@ class UnionSavingsBankSpider(SitemapSpider):
             "country": "US",
         }
         extract_google_position(properties, response)
+        apply_category(Categories.BANK, properties)
         yield Feature(**properties)

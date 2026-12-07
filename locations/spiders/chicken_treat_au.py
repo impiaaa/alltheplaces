@@ -1,57 +1,53 @@
-from scrapy import Spider
-from scrapy.http import JsonRequest
+from typing import Iterable
 
-from locations.categories import Extras, apply_yes_no
-from locations.dict_parser import DictParser
+from scrapy.http import Response
+
+from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.hours import OpeningHours
+from locations.items import Feature
+from locations.json_blob_spider import JSONBlobSpider
 
 
-class ChickenTreatAUSpider(Spider):
+class ChickenTreatAUSpider(JSONBlobSpider):
     name = "chicken_treat_au"
     item_attributes = {"brand": "Chicken Treat", "brand_wikidata": "Q5096274"}
-    allowed_domains = ["www.chickentreat.com.au"]
-    start_urls = [
-        "https://www.chickentreat.com.au/api-proxy/stores?include=amenities,availability,delivery,collection,holiday,storeAddress,salesforce"
-    ]
-    custom_settings = {"ROBOTSTXT_OBEY": False}  # HTML error page returned for robots.txt
+    start_urls = ["https://d3c377j0gjsips.cloudfront.net/ct_all_store_sync.json"]
+    locations_key = "data"
 
-    def start_requests(self):
-        for url in self.start_urls:
-            yield JsonRequest(url=url)
+    def pre_process_data(self, feature: dict) -> None:
+        feature.update(feature.pop("attributes"))
+        if address := feature["relationships"].get("storeAddress"):
+            for key, component in address["data"]["attributes"]["addressComponents"].items():
+                feature[key] = (component or {}).get("value")
 
-    def parse(self, response):
-        for location in response.json()["data"]:
-            if not location["attributes"]["isEnabled"]:
-                continue
-            item = DictParser.parse(location["attributes"])
-            item["ref"] = location["attributes"]["storeNumber"]
-            address_fields = location["relationships"]["storeAddress"]["data"]["attributes"]["addressComponents"]
-            item["street_address"] = address_fields["streetName"]["value"]
-            item["extras"] = {}
-            if address_fields["unit"]["value"]:
-                item["extras"]["addr:unit"] = address_fields["unit"]["value"]
-            if address_fields["floor"]["value"]:
-                item["extras"]["addr:floor"] = address_fields["floor"]["value"]
-            item["housenumber"] = address_fields["streetNumber"]["value"]
-            item["city"] = address_fields["suburb"]["value"]
-            item["state"] = address_fields["state"]["value"]
-            item["postcode"] = address_fields["postcode"]["value"]
-            item["website"] = "https://www.chickentreat.com.au/locations/" + location["attributes"][
-                "storeName"
-            ].lower().replace(" ", "-")
-            item["opening_hours"] = OpeningHours()
-            for day_hours in location["relationships"]["collection"]["data"]["attributes"]["collectionTimes"]:
-                for time_period in day_hours["collectionTimePeriods"]:
-                    item["opening_hours"].add_range(
-                        day_hours["dayOfWeek"], time_period["openTime"], time_period["closeTime"], "%H:%M:%S"
-                    )
-            apply_yes_no(
-                Extras.TOILETS, item, location["relationships"]["amenities"]["data"]["attributes"]["haveToilet"], False
-            )
-            apply_yes_no(
-                Extras.WIFI, item, location["relationships"]["amenities"]["data"]["attributes"]["haveWifi"], False
-            )
-            apply_yes_no(Extras.DELIVERY, item, location["attributes"]["isDeliveryEnabled"], False)
-            apply_yes_no(Extras.TAKEAWAY, item, location["attributes"]["isCollectionEnabled"], False)
-            apply_yes_no(Extras.DRIVE_THROUGH, item, location["attributes"]["pickupTypes"]["driveThru"], False)
-            yield item
+    def post_process_item(self, item: Feature, response: Response, feature: dict) -> Iterable[Feature]:
+        if not feature.get("isEnabledForTrading"):
+            return
+        if not feature.get("isCollectionEnabled") and not feature.get("isDeliveryEnabled"):
+            return
+        if not feature["relationships"].get("storeAddress"):  # closed stores have no address
+            return
+
+        item["branch"] = item.pop("name", None)
+        item["street_address"] = item.pop("street", None)
+        if feature.get("floor"):
+            item["extras"]["addr:floor"] = feature["floor"]
+        item["website"] = (
+            "https://www.chickentreat.com.au/locations/"
+            + feature["relationships"]["slug"]["data"]["attributes"]["slug"]
+        )
+
+        item["opening_hours"] = OpeningHours()
+        for day_hours in feature["relationships"]["collection"]["data"]["attributes"]["collectionTimes"]:
+            for period in day_hours["collectionTimePeriods"]:
+                item["opening_hours"].add_range(
+                    day_hours["dayOfWeek"], period["openTime"], period["closeTime"], "%H:%M:%S"
+                )
+
+        amenities = feature["relationships"]["amenities"]["data"]["attributes"]
+        apply_yes_no(Extras.TOILETS, item, amenities["haveToilet"], False)
+        apply_yes_no(Extras.WIFI, item, amenities["haveWifi"], False)
+        apply_yes_no(Extras.DELIVERY, item, feature.get("isDeliveryEnabled"), False)
+        apply_yes_no(Extras.TAKEAWAY, item, feature.get("isCollectionEnabled"), False)
+        apply_category(Categories.FAST_FOOD, item)
+        yield item

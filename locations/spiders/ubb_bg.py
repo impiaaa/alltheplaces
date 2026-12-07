@@ -1,25 +1,22 @@
+import json
 import re
-
-import scrapy
-from scrapy import Spider
 
 from locations.categories import Categories, Extras, apply_category, apply_yes_no
 from locations.hours import DAYS_BG, OpeningHours, day_range, sanitise_day
 from locations.items import Feature
+from locations.playwright_spider import PlaywrightSpider
+from locations.settings import DEFAULT_PLAYWRIGHT_SETTINGS
+from locations.user_agents import BROWSER_DEFAULT
 
 
-class UbbBGSpider(Spider):
+class UbbBGSpider(PlaywrightSpider):
     name = "ubb_bg"
     item_attributes = {"brand": "ОББ", "brand_wikidata": "Q7887555"}
     start_urls = ["https://www.ubb.bg/offices/pins"]
-    requires_proxy = True
-
-    def start_requests(self):
-        for url in self.start_urls:
-            yield scrapy.Request(url, cookies={"d41d8cd98f00b204e": "800998ecf8427f"}, callback=self.parse)
+    custom_settings = {"USER_AGENT": BROWSER_DEFAULT} | DEFAULT_PLAYWRIGHT_SETTINGS
 
     def parse(self, response, **kwargs):
-        markers = response.json()["markers"]
+        markers = json.loads(response.xpath("//body/text()").get())["markers"]
         for location in markers["offices"]:
             item = Feature()
             item["ref"] = location["data"]["id"]

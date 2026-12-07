@@ -1,20 +1,24 @@
-from scrapy.http import JsonRequest
+from typing import Iterable
 
-from locations.json_blob_spider import JSONBlobSpider
+from locations.categories import Categories, apply_category
+from locations.items import Feature
 from locations.spiders.forever_new_au_nz import FOREVER_NEW_SHARED_ATTRIBUTES
+from locations.storefinders.stockinstore import StockInStoreSpider
 
 
-class ForeverNewINSpider(JSONBlobSpider):
+class ForeverNewINSpider(StockInStoreSpider):
     name = "forever_new_in"
     item_attributes = FOREVER_NEW_SHARED_ATTRIBUTES
-    start_urls = ["https://www.forevernew.co.in/mpstorelocator/storelocator/locationsdata/"]
+    api_site_id = "10396"
+    api_widget_id = "400"
+    api_widget_type = "storelocator"
+    api_origin = "https://www.forevernew.co.in"
 
-    def start_requests(self):
-        for url in self.start_urls:
-            yield JsonRequest(url=url)
-
-    def post_process_item(self, item, response, location):
+    def parse_item(self, item: Feature, location: dict) -> Iterable[Feature]:
+        item["ref"] = location["id"]
+        item["website"] = None
+        item["addr_full"] = item.pop("street_address")
         item["branch"] = item.pop("name").replace("Forever New - ", "")
-        item.pop("street")
-        item.pop("website")
+
+        apply_category(Categories.SHOP_CLOTHES, item)
         yield item

@@ -85,7 +85,23 @@ upload_file() {
     upload_to_r2 "${file_path}" "${R2_BUCKET}/${path}"
 }
 
-PR_COMMENT_BODY="I ran the spiders in this pull request and got these results:\\n\\n|Spider|Results|Log|\\n|---|---|---|\\n"
+uniqueness_warning() {
+    # Print a warning <li> if too few of the features that have a property share distinct values
+    local geojson="$1"
+    local property="$2"
+    local threshold="$3"
+    local label="$4"
+    local counts present unique
+    counts=$(jq --raw-output --arg p "${property}" '.features | map(.properties[$p]) | map(select(. != null)) | "\(length) \(unique | length)"' "${geojson}")
+    read -r present unique <<< "${counts}"
+    if [ "${present}" -gt 0 ] && awk -v u="${unique}" -v p="${present}" -v t="${threshold}" 'BEGIN { exit !((u / p) * 100 < t) }'; then
+        local rate=$(awk -v u="${unique}" -v p="${present}" 'BEGIN { printf "%.2f", (u / p) * 100 }')
+        echo "<li>⚠️ Only ${unique} of ${present} (${rate}%) ${label} are unique</li>"
+    fi
+}
+
+PR_COMMENT_BODY="I ran the spiders in this pull request for a __2 minute__ test and got these results:\\n\\n|Spider|Results|Log|\\n|---|---|---|\\n"
+HAD_TIMEOUT=false
 
 if [ -z "${GITHUB_APP_ID}" ] || [ -z "${GITHUB_APP_PRIVATE_KEY_BASE64}" ] || [ -z "${GITHUB_APP_INSTALLATION_ID}" ]; then
     echo "GitHub App credentials not set"
@@ -123,9 +139,14 @@ if [ ! $retval -eq 0 ]; then
 fi
 (>&2 echo "Changed files: ${changed_filenames}")
 
-spiders=$(echo "${changed_filenames}" | grep "^locations/spiders/")
+spiders=$(echo "${changed_filenames}" | grep "^locations/spiders/.*\.py$")
 
-spider_count=$(echo "${spiders}" | wc -l)
+if [ -z "${spiders}" ]; then
+    spider_count=0
+else
+    spider_count=$(echo "${spiders}" | wc -l)
+fi
+
 if [ "${spider_count}" -gt 15 ]; then
     (>&2 echo "refusing to run on more than 15 spiders")
     exit 1
@@ -142,10 +163,15 @@ if [ "${spider_count}" -eq 0 ]; then
     fi
 fi
 
-if grep PLAYWRIGHT -q -m 1 $spiders; then
-    echo "Playwright detected. Installing requirements."
+if grep PlaywrightSpider -q -m 1 $spiders; then
+    echo "Playwright spider detected. Installing requirements."
     uv run playwright install-deps
     uv run playwright install firefox
+fi
+
+if grep CamoufoxSpider -q -m 1 $spiders; then
+    echo "Camoufox spider detected. Installing requirements."
+    uv run camoufox fetch
 fi
 
 RUN_DIR="/tmp/output"
@@ -166,14 +192,14 @@ do
 
     LOGFILE="${SPIDER_RUN_DIR}/log.txt"
     OUTFILE="${SPIDER_RUN_DIR}/output.geojson"
-    PARQUETFILE="${SPIDER_RUN_DIR}/output.parquet"
+    NDGEOJSON="${SPIDER_RUN_DIR}/output.ndgeojson"
     STATSFILE="${SPIDER_RUN_DIR}/stats.json"
     FAILURE_REASON="success"
 
-    timeout -k 5s 150s \
+    timeout -k 1m 150s \
     uv run scrapy runspider \
         -o "file://${OUTFILE}:geojson" \
-        -o "file://${PARQUETFILE}:parquet" \
+        -o "file://${NDGEOJSON}:ndgeojson" \
         --loglevel=INFO \
         --logfile="${LOGFILE}" \
         -s CLOSESPIDER_TIMEOUT=120 \
@@ -185,6 +211,7 @@ do
         (>&2 echo "${spider} hit shell timeout")
         EXIT_CODE=1
         FAILURE_REASON="timeout"
+        HAD_TIMEOUT=true
     elif grep -q "Spider closed (closespider_errorcount)" $LOGFILE; then
         (>&2 echo "${spider} exited with errors")
         EXIT_CODE=1
@@ -192,6 +219,7 @@ do
     elif grep -q "Spider closed (closespider_timeout)" $LOGFILE; then
         (>&2 echo "${spider} exited because of timeout")
         FAILURE_REASON="timeout"
+        HAD_TIMEOUT=true
     fi
 
     upload_file "${LOGFILE}" "ci/${CODEBUILD_BUILD_ID}/${SPIDER_NAME}/log.txt"
@@ -201,7 +229,9 @@ do
 
     if [ -f "${OUTFILE}" ]; then
         upload_file "${OUTFILE}" "ci/${CODEBUILD_BUILD_ID}/${SPIDER_NAME}/output.geojson"
-        upload_file "${PARQUETFILE}" "ci/${CODEBUILD_BUILD_ID}/${SPIDER_NAME}/output.parquet"
+        if [ -f "${NDGEOJSON}" ]; then
+            upload_file "${NDGEOJSON}" "ci/${CODEBUILD_BUILD_ID}/${SPIDER_NAME}/output.ndgeojson"
+        fi
         OUTFILE_URL="https://alltheplaces-data.openaddresses.io/ci/${CODEBUILD_BUILD_ID}/${SPIDER_NAME}/output.geojson"
 
         if [ -f "${STATSFILE}" ]; then
@@ -213,10 +243,36 @@ do
                 FEATURE_COUNT="0"
             fi
 
+            # Short compare: show only an arrow and delta (e.g. "↑3" or "↓2").
+            # Also set a small link to the previous run stats when available.
+            COMPARE_TEXT=""
+            latest_run_id=$(curl -s 'https://data.alltheplaces.xyz/runs/latest.json' | jq -r '.run_id' 2>/dev/null)
+            if [ -n "${latest_run_id}" ] && [ "${latest_run_id}" != "null" ]; then
+                prev_stats_url="https://alltheplaces-data.openaddresses.io/runs/${latest_run_id}/stats/${SPIDER_NAME}.json"
+                prev_count=$(curl -s "${prev_stats_url}" | jq --raw-output '.item_scraped_count' 2>/dev/null)
+                if [ -z "${prev_count}" ] || [ "${prev_count}" = "null" ]; then
+                    # Don't show compare info if we can't get previous count
+                    COMPARE_TEXT=""
+                fi
+
+                if [ -n "${FEATURE_COUNT}" ]; then
+                    diff=$((FEATURE_COUNT - prev_count))
+                    if [ "$diff" -gt 0 ]; then
+                        COMPARE_TEXT=" [↑${diff}](${prev_stats_url})"
+                    elif [ "$diff" -lt 0 ]; then
+                        # show positive number after down arrow
+                        absdiff=${diff#-}
+                        COMPARE_TEXT=" [↓${absdiff}](${prev_stats_url})"
+                    else
+                        COMPARE_TEXT=" [→0](${prev_stats_url})"
+                    fi
+                fi
+            fi
+
             if [ "${FEATURE_COUNT}" == "0" ]; then
                 echo "${spider} has no output"
                 FAILURE_REASON="no output"
-                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})| (No Output) |Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL}))|\\n"
+                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})| (No Output) ${COMPARE_TEXT} |Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL}))|\\n"
                 EXIT_CODE=1
                 continue
             fi
@@ -230,18 +286,16 @@ do
                 STATS_ERRORS="${STATS_ERRORS}<li>🚨 Category is not set on ${missing_category} items</li>"
             fi
 
-            # Warn if items are missing a lat/lon
-            missing_lat=$(jq '."atp/field/lat/missing" // 0' "${STATSFILE}")
-            missing_lon=$(jq '."atp/field/lon/missing" // 0' "${STATSFILE}")
-            if [ $missing_lat -gt 0 ] || [ $missing_lon -gt 0 ]; then
-                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ Latitude or Longitude is missing on ${missing_lat} items</li>"
+            # Warn if items are missing geometry
+            missing_geometry=$(jq '."atp/field/geometry/missing" // 0' "${STATSFILE}")
+            if [ $missing_geometry -gt 0 ]; then
+                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ Geometry is missing on ${missing_geometry} items</li>"
             fi
 
-            # Error if items have invalid lat/lon
-            invalid_lat=$(jq '."atp/field/lat/invalid" // 0' "${STATSFILE}")
-            invalid_lon=$(jq '."atp/field/lon/invalid" // 0' "${STATSFILE}")
-            if [ $invalid_lat -gt 0 ] || [ $invalid_lon -gt 0 ]; then
-                STATS_ERRORS="${STATS_ERRORS}<li>🚨 Latitude or Longitude is invalid on ${invalid_lat} items</li>"
+            # Error if items have invalid geometry
+            invalid_geometry=$(jq '."atp/field/geometry/invalid" // 0' "${STATSFILE}")
+            if [ $invalid_geometry -gt 0 ]; then
+                STATS_ERRORS="${STATS_ERRORS}<li>🚨 Geometry is invalid on ${invalid_geometry} items</li>"
             fi
 
             # Error if items have invalid website
@@ -263,26 +317,17 @@ do
                 STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ ${dupe_dropped} items (${dupe_percent}%) were dropped by the dupe filter</li>"
             fi
 
-            # Warn if the image URL is not very unique across all the outputs
-            unique_image_urls=$(jq '.features | map(.properties.image) | map(select(. != null)) | unique | length' ${OUTFILE})
-            unique_image_url_rate=$(awk -v uiu="${unique_image_urls}" -v fc="${FEATURE_COUNT}" 'BEGIN { if (fc > 0 && uiu > 0) { printf "%.2f", (uiu / fc) * 100 } else { printf "0.00" } }')
-            if awk -v uiu="${unique_image_urls}" -v uir="${unique_image_url_rate}" 'BEGIN { exit !(uir < 50 && uiu > 0) }'; then
-                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ Only ${unique_image_urls} (${unique_image_url_rate}%) unique image URLs</li>"
+            # Warn if items with a brand or operator Wikidata ID were not matched to an NSI entry
+            missing_nsi_id=$(jq '.features | map(.properties | select((."brand:wikidata" or ."operator:wikidata") and .nsi_id == null)) | length' "${OUTFILE}")
+            if [ "${missing_nsi_id}" -gt 0 ]; then
+                nsi_reasons=$(jq --raw-output 'to_entries | map(select(.key | startswith("atp/nsi/") and (startswith("atp/nsi/match_") | not))) | map("\(.key | ltrimstr("atp/nsi/")): \(.value)") | join(", ")' "${STATSFILE}")
+                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ NSI ID is missing on ${missing_nsi_id} items with a brand or operator Wikidata ID (${nsi_reasons})</li>"
             fi
 
-            # Warn if the phone number is not very unique across all the outputs
-            unique_phones=$(jq '.features | map(.properties.phone) | map(select(. != null)) | unique | length' ${OUTFILE})
-            unique_phone_rate=$(awk -v up="${unique_phones}" -v fc="${FEATURE_COUNT}" 'BEGIN { if (fc > 0 && up > 0) { printf "%.2f", (up / fc) * 100 } else { printf "0.00" } }')
-            if awk -v up="${unique_phones}" -v upr="${unique_phone_rate}" 'BEGIN { exit !(upr < 90 && up > 0) }'; then
-                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ Only ${unique_phones} (${unique_phone_rate}%) unique phone numbers</li>"
-            fi
-
-            # Warn if the email is not very unique across all the outputs
-            unique_emails=$(jq '.features | map(.properties.email) | map(select(. != null)) | unique | length' ${OUTFILE})
-            unique_email_rate=$(awk -v ue="${unique_emails}" -v fc="${FEATURE_COUNT}" 'BEGIN { if (fc > 0 && ue > 0) { printf "%.2f", (ue / fc) * 100 } else { printf "0.00" } }')
-            if awk -v ue="${unique_emails}" -v uer="${unique_email_rate}" 'BEGIN { exit !(uer < 90 && ue > 0) }'; then
-                STATS_WARNINGS="${STATS_WARNINGS}<li>⚠️ Only ${unique_emails} (${unique_email_rate}%) unique email addresses</li>"
-            fi
+            # Warn if image/phone/email values are not very unique among the items that have them
+            STATS_WARNINGS="${STATS_WARNINGS}$(uniqueness_warning "${OUTFILE}" image 50 "image URLs")"
+            STATS_WARNINGS="${STATS_WARNINGS}$(uniqueness_warning "${OUTFILE}" phone 90 "phone numbers")"
+            STATS_WARNINGS="${STATS_WARNINGS}$(uniqueness_warning "${OUTFILE}" email 90 "email addresses")"
 
             num_warnings=$(echo "${STATS_WARNINGS}" | grep -o "</li>" | wc -l)
             num_errors=$(echo "${STATS_ERRORS}" | grep -o "</li>" | wc -l)
@@ -293,15 +338,26 @@ do
 
             if [ "${num_errors}" -gt 0 ] || [ "${num_warnings}" -gt 0 ]; then
                 # Include details in an expandable section if there are warnings or errors
-                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})|[${FEATURE_COUNT} items](${OUTFILE_URL}) ([Map](https://alltheplaces.xyz/preview.html?show=${OUTFILE_URL}))|<details><summary>Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL})) 🚨${num_errors} ⚠️${num_warnings}</summary><ul>${STATS_ERRORS}${STATS_WARNINGS}</ul></details>|\\n"
+                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})|[${FEATURE_COUNT} items](${OUTFILE_URL}) ([Map](https://alltheplaces.xyz/preview.html?show=${OUTFILE_URL})) ${COMPARE_TEXT}|<details><summary>Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL})) 🚨${num_errors} ⚠️${num_warnings}</summary><ul>${STATS_ERRORS}${STATS_WARNINGS}</ul></details>|\\n"
             else
-                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})|[${FEATURE_COUNT} items](${OUTFILE_URL}) ([Map](https://alltheplaces.xyz/preview.html?show=${OUTFILE_URL}))|Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL})) ✅|\\n"
+                PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})|[${FEATURE_COUNT} items](${OUTFILE_URL}) ([Map](https://alltheplaces.xyz/preview.html?show=${OUTFILE_URL})) ${COMPARE_TEXT}|Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL})) ✅|\\n"
             fi
             continue
         else
+            # A missing stats file usually means the spider was force-killed
+            # (e.g. a closespider_timeout that didn't leave enough time for a
+            # Playwright/Camoufox browser to shut down cleanly) before the
+            # LOGSTATS_FILE extension could write it on spider close. The
+            # geojson output is left truncated in that case too, but each
+            # line of the ndgeojson output is still valid on its own, so
+            # count those lines to avoid reporting a blank item count for a
+            # run that actually produced items.
             (>&2 echo "${spider} has no stats file")
             STATS_WARNINGS=""
             STATS_ERRORS=""
+            if [ -f "${NDGEOJSON}" ]; then
+                FEATURE_COUNT=$(wc -l < "${NDGEOJSON}" | tr -d ' ')
+            fi
         fi
 
         PR_COMMENT_BODY="${PR_COMMENT_BODY}|[\`$spider\`](https://github.com/alltheplaces/alltheplaces/blob/${GITHUB_SHA}/${spider})|[${FEATURE_COUNT} items](${OUTFILE_URL}) ([Map](https://alltheplaces.xyz/preview.html?show=${OUTFILE_URL}))|Resulted in a \`${FAILURE_REASON}\` ([Log](${LOGFILE_URL}))|\\n"
@@ -315,9 +371,13 @@ do
     (>&2 echo "${spider} done")
 done
 
-if [[ ! "$(ls ${RUN_DIR})" ]]; then
+if [[ ! "$(ls ${RUN_DIR} 2>/dev/null)" ]]; then
     echo "Nothing ran. Exiting."
-    echo $EXIT_CODE
+    exit $EXIT_CODE
+fi
+
+if [ "${HAD_TIMEOUT}" = true ]; then
+    PR_COMMENT_BODY="${PR_COMMENT_BODY}\\n<details><summary>ℹ️ What does <code>timeout</code> mean?</summary>\\n\\nThe pull request CI runs each spider for a maximum of **2 minutes**. A \`timeout\` result means the spider was still running when this time limit was reached. This is not necessarily a problem — many spiders take longer than 2 minutes to complete a full run. The important thing is to check that the spider is producing results and that the output looks correct within the time allowed.\\n</details>\\n"
 fi
 
 if [ "${pull_request_number}" != "false" ]; then
