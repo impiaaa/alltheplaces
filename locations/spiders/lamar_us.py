@@ -1,14 +1,18 @@
-from scrapy import Spider
-from scrapy.http import JsonRequest
+from typing import AsyncIterator, Iterable
 
+from scrapy.http import JsonRequest, Request, TextResponse
+
+from locations.categories import apply_category
 from locations.items import Feature
+from locations.json_blob_spider import JSONBlobSpider
 
 
-class LamarUSSpider(Spider):
+class LamarUSSpider(JSONBlobSpider):
     name = "lamar_us"
     item_attributes = {"operator": "Lamar Advertising", "operator_wikidata": "Q3216588"}
+    locations_key = "structures"
 
-    def start_requests(self):
+    async def start(self) -> AsyncIterator[JsonRequest | Request]:
         yield JsonRequest(
             "https://ib.lamar.com/service/api/Inventory/Filtered",
             data={
@@ -25,23 +29,21 @@ class LamarUSSpider(Spider):
             },
         )
 
-    def parse(self, response):
-        for structure in response.json()["structures"]:
-            item = Feature()
-            item["lat"] = structure["latitude"]
-            item["lon"] = structure["longitude"]
-            item["ref"] = structure["id"]
-            item["extras"] = {
-                "bulletins": {"advertising": "billboard"},
-                "posters": {"advertising": "billboard"},
-                "digital": {"advertising": "screen"},
-                "jr posters": {"advertising": "billboard"},
-                "wallscapes": {"advertising": "tarp"},
-                "benches": {"amenity": "bench"},
-                "shelters": {"amenity": "shelter"},
-                "bus/rail routes": {},
-                "airports": {},
-            }[structure["panels"][0]["productType"].lower()]
-            item["extras"]["sides"] = len(structure["panels"])
-            item["extras"]["direction"] = structure["panels"][0]["heading"]
-            yield item
+    def post_process_item(self, item: Feature, response: TextResponse, feature: dict) -> Iterable[Feature]:
+        for panel_feature in feature["panels"]:
+            panel_item = Feature(lat=item["lat"], lon=item["lon"])
+            panel_item["ref"] = panel_feature["panelID"]
+            apply_category(
+                {
+                    "bulletins": {"advertising": "billboard"},
+                    "posters": {"advertising": "billboard"},
+                    "digital": {"advertising": "screen"},
+                    "jr posters": {"advertising": "billboard"},
+                    "wallscapes": {"advertising": "tarp"},  # or wall_painting?
+                    "benches": {"amenity": "bench", "advertising": "board"},
+                    "shelters": {"amenity": "shelter", "advertising": "poster_box"},
+                }[panel_feature["productType"].casefold()],
+                panel_item,
+            )
+            panel_item["extras"]["direction"] = panel_feature["heading"]
+            yield panel_item
